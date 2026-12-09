@@ -4,6 +4,7 @@ import pathlib, json, time, threading, copy, queue, socket, secrets, urllib.requ
 import core, engine, startsave, localdata, updater, desktop, design, live
 import lobbies, game_profiles
 from v5_ui import V5LobbyMixin
+from v5_simulator import SimulatorMixin
 import logging, datetime, re, base64, struct, math
 import tkinter.font as tkfont
 from version import VERSION
@@ -321,7 +322,7 @@ class PairList(tk.Frame):
             self.rows={}
         for i in range(2):self.headers[i+1].config(text=s['players'][i])
         selected_area=self.rows[self.selected][1][0] if self.selected in self.rows else None
-        visible={i:p for i,p in enumerate(s['pairs']) if core.visible_pair(p,self.grave) and (not getattr(self.app,'v5_id',None) or lobbies.current_pair(s,p))}
+        visible={i:p for i,p in enumerate(s['pairs']) if core.visible_pair(p,self.grave) and (not (getattr(self.app,'v5_id',None) or getattr(self.app,'v5_sim',None)) or lobbies.current_pair(s,p))}
         self.selected=next((i for i,p in visible.items() if p['area']==selected_area),None)
         for i,row in list(self.rows.items()):
             if i not in visible:row[0].destroy();del self.rows[i]
@@ -367,7 +368,7 @@ class PairList(tk.Frame):
             bind(frame);self.rows[i]=(frame,signature,sprites)
         if self.selected not in self.rows:self.selected=None
 
-class App(V5LobbyMixin):
+class App(V5LobbyMixin,SimulatorMixin):
     _v5_dialog=DIALOG
     _v5_button=Button
     _v5_label=staticmethod(label)
@@ -377,7 +378,7 @@ class App(V5LobbyMixin):
         except Exception as e: self.cfg={}; self.config_error=str(e)
         self.appearance=desktop.prefs(); self.collapsed=bool(self.appearance.get('collapsed',False)); self.geometry_job=None; self.stats_player='Beide'; self.settings_tab='general'; self.reader=live.Reader(); self.pending_seed=None; self.seed_receipt=localdata.DATA_DIR/'pending_seed.json'; self.live_status='Warte auf Pokémon Y'; self.live_busy=False; self.live_signature=None; self.live_sample=None; self.sprite_images={}; self.sprite_pending={}; self.normal_geometry=None
         self.launch_busy=False;self.seed_generating=False;self.seed_failed=False;self.bot_game_active=False;self.bot_generating=False;self.bot_seed_job=None;self.bot_auto_seed_token=None;self.bot_saved=None;self.game_active=False;self.remote_connected=False; self.simulation=False; self.bot_connected=False; self.bot_busy=False; self.sim_pause_live=False; self.bot_message='Noch kein Ereignis'; self.sprite_retry={}; self.small_sprites={}; self.large_sprites={}
-        self.v5_init()
+        self.v5_init();self.v5_sim=None
         self.local_name=str(self.appearance.get('player_name') or self.s['players'][0]).strip()[:40] or 'Spieler 1'
         self.appearance['player_name']=self.local_name; self.sync_local_identity()
         root.title(desktop.TITLE); root.geometry('1220x820'); root.minsize(850,650); root.configure(bg=C['bg']); root.protocol('WM_DELETE_WINDOW',self.close); desktop.set_icon(root)
@@ -489,6 +490,7 @@ class App(V5LobbyMixin):
     LOBBY_PAGES=('overview','pairs','live','stats','grave')
     def lobby_active(self):return bool(self.server or self.remote)
     def lobby_ready(self):
+        if getattr(self,'v5_sim',None):return self.lobby_active() and not self.v5_sim.session.pending() and core.lobby_ready(self.s) and all(self.s['live'])
         if getattr(self,'v5_id',None):
             session=self.v5_runtime.session
             return self.lobby_active() and not (session and session.deleted) and (not self.remote or self.remote_connected) and not self.v5_runtime.pending(self.v5_env) and core.lobby_ready(self.s) and all(self.s['live'])
@@ -513,9 +515,9 @@ class App(V5LobbyMixin):
             if not self.lobby_group.winfo_manager():self.lobby_group.pack(fill='x',padx=0,pady=(2,4),after=self.buttons['lobby'])
         else:self.lobby_group.pack_forget()
     def build_waiting(self):
-        b=self.section('Spiel nicht gestartet','Beide Spieler müssen verbunden sein und Pokémon Y gestartet haben. Die Daten werden erst dann angezeigt.')
+        b=self.section('Warte auf beide Spieler','Beide Spieler müssen verbunden sein, ihre Seeds bereithaben und Pokémon Y gestartet haben. Aktuelle Spieldaten werden neu eingelesen.')
         for i in range(2):
-            status='Nicht verbunden' if (self.remote and not self.remote_connected) or not self.s['connected'][i] else 'Seed ausstehend' if not self.s['seeded'][i] else 'Spiel nicht gestartet' if not self.s['game'][i] else 'Spiel aktiv'
+            status='Nicht verbunden' if (self.remote and not self.remote_connected) or not self.s['connected'][i] else 'Seed ausstehend' if not self.s['seeded'][i] else 'Spiel nicht gestartet' if not self.s['game'][i] else ('Warte auf aktuelle Daten' if (getattr(self,'v5_id',None) or getattr(self,'v5_sim',None)) and not self.s['live'][i] else 'Spiel aktiv')
             label(b,f'{self.s["players"][i]} · {status}',11,muted=True).pack(fill='x',pady=6)
         self.actionrow(b,[('Zur Lobby',lambda:self.show('lobby'),False)])
     def show(self,page):
@@ -580,7 +582,7 @@ class App(V5LobbyMixin):
             f.configure(height=y+design.BUTTON_HEIGHT+4)
         f.bind('<Configure>',layout);layout()
     def build_overview(self):
-        s=lobbies.fresh_view(self.s) if getattr(self,'v5_id',None) else self.s; team=sum(x['status']=='Team' for x in s['pairs']); deaths=sum(core.visible_pair(x,True) for x in s['pairs']); limit=6 if min(s['badges'])>=8 else 4
+        s=lobbies.fresh_view(self.s) if (getattr(self,'v5_id',None) or getattr(self,'v5_sim',None)) else self.s; team=sum(x['status']=='Team' for x in s['pairs']); deaths=sum(core.visible_pair(x,True) for x in s['pairs']); limit=6 if min(s['badges'])>=8 else 4
         label(self.content,'DEINE CHALLENGE',9,muted=True,bold=True).pack(fill='x',pady=(0,4)); label(self.content,f'Run #{s["run"]:02d}',26,bold=True).pack(fill='x',pady=(0,14))
         self.metrics([('Orden',f'{min(8,min(s["badges"]))} / 8','Gemeinsam',None),('Level-Cap',str(core.CAPS[min(9,min(s["badges"]))]) if min(s['badges'])<10 else '–','Vereinbarte Regel',None),('Teampaare',f'{team} / {limit}','Dokumentiert',None),('Verlorene Paare',str(deaths),'Aktueller Run',C['danger'])])
         b=self.section('Euer Fortschritt','Automatisch erkannt · bei Bedarf manuell ergänzen.')
@@ -600,7 +602,7 @@ class App(V5LobbyMixin):
         self.pair_tree=PairList(b,self);self.pair_tree.pack(fill='x',pady=5);self.pair_tree.sync(self.s)
         self.actionrow(b,[('Encounter eintragen',self.encounter,True),('Ins Team',lambda:self.status('Team'),False),('In die Box',lambda:self.status('Box'),False),('Paar gestorben',lambda:self.status('Tot'),False),('Eintrag korrigieren',self.correct_pair,False),('Herkunft / Zuordnung',self.assign_pair,False)])
     def build_stats(self):
-        s=lobbies.fresh_view(self.s) if getattr(self,'v5_id',None) else self.s; dead=[x for x in s['pairs'] if core.visible_pair(x,True)]; counts=[sum(x.get('death_player')==i for x in dead) for i in range(2)]
+        s=lobbies.fresh_view(self.s) if (getattr(self,'v5_id',None) or getattr(self,'v5_sim',None)) else self.s; dead=[x for x in s['pairs'] if core.visible_pair(x,True)]; counts=[sum(x.get('death_player')==i for x in dead) for i in range(2)]
         self.metrics([('Versuche',str(s['run']),'Insgesamt',None),('Fangpaare',str(sum(all(x['mons']) and x['status']!='Verloren' for x in s['pairs'])),'Aktueller Run',None),('Verlorene Paare',str(len(dead)),'Aktueller Run',C['danger'])])
         b=self.section('Aktueller Run','Vergangene Runs werden nicht gespeichert.')
         for i in range(2):
@@ -671,7 +673,7 @@ class App(V5LobbyMixin):
     def live_tick(self):
         self.root.after(1200,self.live_tick)
         # Never gate the game status on network activity, seed readiness, or save configuration.
-        if not self.lobby_active() or self.live_busy or getattr(self,'update_busy',False):return
+        if getattr(self,'v5_sim',None) or not self.lobby_active() or self.live_busy or getattr(self,'update_busy',False):return
         self.live_busy=True; token=self.s['run_token']; player=self.player; cfg=dict(self.cfg); reader=self.reader
         v5=bool(getattr(self,'v5_id',None));profile_ok=True
         if v5:
@@ -748,7 +750,11 @@ class App(V5LobbyMixin):
     def copy_value(self,value,title):
         self.root.clipboard_clear();self.root.clipboard_append(value);self.announce(title+' kopiert.')
     def build_randomizer(self):
-        b=self.section('Neuen Seed generieren')
+        if getattr(self,'v5_sim',None):
+            b=self.section('Test-Randomizer','Nur synthetische Seed-Aufträge. Keine echten ROMs oder Spielstände werden geändert.')
+            self.actionrow(b,[('Gemeinsamen Seed simulieren',self.v5_sim_seed,True),('Zum Simulator',lambda:self.switch_settings('developer'),False)])
+            return
+        b=self.section('Gemeinsamen Seed erstellen' if getattr(self,'v5_id',None) else 'Neuen Seed generieren')
         self.seed_activity=tk.Frame(b,bg=C['card']);self.seed_activity.pack(fill='x',pady=(3,6))
         self.seed_spinner=SeedSpinner(self.seed_activity)
         self.seed_details=tk.Frame(self.seed_activity,bg=C['card']);self.seed_details.pack(side='left',fill='x',expand=True)
@@ -840,6 +846,7 @@ class App(V5LobbyMixin):
         self.field_job=None;self.update_fields()
         if self.setup_dirty and self.config_confirmed and not self.busy:self.save_setup(quiet=True)
     def capture_draft(self):
+        if getattr(self,'v5_sim',None) and self.page=='randomizer':return
         if self.page=='settings' and self.settings_tab=='paths' and getattr(self,'vars',{}):
             self.cfg.update({k:v.get().strip() for k,v in self.vars.items()});self.config_confirmed=self.confirm.get()
         if self.page=='randomizer' and hasattr(self,'template_enabled'):
@@ -905,6 +912,7 @@ class App(V5LobbyMixin):
             if not quiet:self.error('Einrichtung',e)
             return False
     def generate(self):
+        if getattr(self,'v5_sim',None):return self.v5_sim_seed()
         if getattr(self,'v5_id',None):return self.v5_begin_seed()
         if localdata.PREVIEW:return self.announce('Testversion: ROM und Spielstand bleiben unverändert.')
         if self.busy or self.net_busy or self.launch_busy:return
@@ -1004,6 +1012,7 @@ class App(V5LobbyMixin):
     def launch(self):
         self.quick_launch()
     def quick_launch(self):
+        if getattr(self,'v5_sim',None):return self.v5_sim_game(0,True)
         if getattr(self,'v5_id',None):return self.v5_launch()
         if localdata.PREVIEW:return self.announce('Isolierte Testinstallation: Spielstart deaktiviert.')
         if self.busy or self.launch_busy:return
@@ -1146,6 +1155,7 @@ class App(V5LobbyMixin):
                 return n
         except urllib.error.HTTPError as e: raise ValueError(json.load(e).get('error',str(e)))
     def act(self,kind,**kwargs):
+        if getattr(self,'v5_sim',None):return self.v5_sim_action(kind,**kwargs)
         if getattr(self,'v5_id',None):return self.v5_action(kind,**kwargs)
         if self.update_busy: return False
         if self.net_busy: self.announce('Synchronisation läuft. Bitte erneut versuchen.'); return False
@@ -1170,6 +1180,7 @@ class App(V5LobbyMixin):
             else:self.error('Aktion',e)
             return False
     def local_seed_exists(self):
+        if getattr(self,'v5_sim',None):return bool(self.s['seeded'][self.player])
         if getattr(self,'v5_id',None):return self.v5_runtime.profiles.seed_exists(self.v5_id,self.cfg,self.s['run_token'])
         if self.seed_failed:return False
         if self.simulation and self.sim_pause_live:return True
@@ -1178,6 +1189,7 @@ class App(V5LobbyMixin):
     def presence_payload(self):
         return dict(kind='presence',protocol=44,run_token=self.s['run_token'],connected=True,game=self.game_active,generating=self.seed_generating,seed_exists=self.local_seed_exists())
     def publish_presence(self):
+        if getattr(self,'v5_sim',None):return
         if getattr(self,'v5_id',None):return self.v5_publish()
         if not self.server:return
         with core.LOCK:
@@ -1207,6 +1219,8 @@ class App(V5LobbyMixin):
                 new_links=[x['area'] for x in n['pairs'] if core.visible_pair(x,False) and x['area'] not in old_links]
                 if new_links:self.announce('Neuer Soul Link: '+', '.join(new_links))
     def poll(self):
+        if getattr(self,'v5_sim',None):
+            self.root.after(1400,self.poll);self.v5_sim_poll();return
         if getattr(self,'v5_id',None):
             self.root.after(1400,self.poll);self.v5_poll();return
         if self.pending_seed and self.remote and not self.net_busy and not self.busy:
@@ -1271,6 +1285,8 @@ class App(V5LobbyMixin):
         # Also works without a selected complete pair; unresolved or one-sided entries are hidden.
         sel=self.pair_tree.selection();p=self.player;token=self.s['run_token']
         mons=list(self.s['observations'][p].values())
+        if getattr(self,'v5_id',None) or getattr(self,'v5_sim',None):
+            current={m['id'] for m in (self.s['live'][p] or {}).get('mons',[])};mons=[m for m in mons if m['id'] in current]
         if not mons:return self.announce('Noch keine eigenen Pokémon erkannt.')
         assigned={x.get('ids',[None,None])[p]:x for x in self.s['pairs']}
         win=tk.Toplevel(self.root);win.title('Herkunft / Zuordnung');win.configure(bg=C['bg']);win.transient(self.root);desktop.set_icon(win)
@@ -1299,6 +1315,7 @@ class App(V5LobbyMixin):
     def reset(self):
         self.show('randomizer')
     def start_simulation(self):
+        if hasattr(self,'v5_runtime'):return self.v5_sim_start()
         if self.server or self.remote or self.busy or self.net_busy or self.pending_seed:return self.announce('Bitte echte Lobby und laufende Vorgänge zuerst beenden.')
         try:
             server=core.Server(('127.0.0.1',0),core.Handler); server.token=secrets.token_urlsafe(18)
@@ -1310,10 +1327,12 @@ class App(V5LobbyMixin):
             self.show('settings');self.announce('Testlobby gestartet. Bot verbinden.')
         except Exception as e:self.error('Testlobby',e)
     def stop_simulation(self):
+        if getattr(self,'v5_sim',None):return self.v5_sim_stop()
         if not self.simulation or self.bot_busy or self.net_busy or self.busy:return
         self.cancel_bot_seed();self.bot_auto_seed_token=None;self.server.shutdown();self.server.server_close();self.server=None;self.game_active=False;self.simulation=False;self.bot_connected=False;self.sim_pause_live=False;self.player=0
         self.reader=live.Reader();self.live_sample=None;self.live_signature=None;self.sync_local_identity();self.lobby_text='Keine Verbindung eingerichtet.';self.root.title(desktop.TITLE);self.show(self.page or 'overview');self.announce('Testlobby beendet. Echte Seed-Erstellungen bleiben erhalten.')
     def build_developer(self):
+        if hasattr(self,'v5_runtime'):return self.v5_build_simulator()
         b=self.section('Lobby-Simulator','Bot-Ereignisse bleiben im Arbeitsspeicher. Ein echter neuer Seed im Randomizer setzt deinen Spielstand zurück und startet einen neuen Run.')
         if not self.simulation:
             Button(b,'Testlobby starten',self.start_simulation,accent=True).pack(fill='x');return
@@ -1529,8 +1548,10 @@ class App(V5LobbyMixin):
         if self.update_busy or not self.update_available:return
         if self.update_check_busy:return self.announce('Update-Prüfung läuft gerade.')
         if self.busy or self.launch_busy or getattr(self,'detect_busy',False): return self.announce('Bitte laufenden Vorgang abschließen.')
-        if self.net_busy:return self.announce('Bitte Synchronisation abschließen.')
-        if getattr(self,'v5_id',None):
+        if self.net_busy or getattr(self,'bot_busy',False):return self.announce('Bitte Synchronisation abschließen.')
+        if getattr(self,'v5_sim',None):
+            if self.v5_sim.session.pending():return self.announce('Test-Seed-Auftrag zuerst abschließen.')
+        elif getattr(self,'v5_id',None):
             if self.v5_runtime.pending(self.v5_env) or self.v5_report or self.v5_runtime.profiles._pending():return self.announce('Gemeinsamen Seed-Auftrag zuerst abschließen.')
         elif self.server or self.remote:return self.announce('Bitte Testlobby vor dem Update trennen.')
         self.capture_draft()
@@ -1549,6 +1570,7 @@ class App(V5LobbyMixin):
         if getattr(self,'update_dialog',None) is not None:
             self.update_dialog.grab_release(); self.update_dialog.destroy(); self.update_dialog=None
     def update_failed(self,e):
+        if getattr(self,'v5_sim',None):self.v5_sim.clear_resume()
         if getattr(self,'v5_id',None):self.v5_runtime.clear_resume(self.v5_id)
         self.dismiss_update_dialog(); self.update_busy=False; self.busy=False; self.update_ui('Update fehlgeschlagen','Jetzt updaten',bool(self.update_available)); self.error('Update',e)
     def update_downloaded(self,work):
@@ -1557,6 +1579,7 @@ class App(V5LobbyMixin):
         try:
             self.persist_geometry()
             if getattr(self,'v5_id',None):self.v5_runtime.remember_resume(self.v5_id)
+            if getattr(self,'v5_sim',None):self.v5_sim.remember_resume()
             updater.start_helper(work)
         except Exception as e:
             self.update_failed(e); return
@@ -1568,6 +1591,10 @@ class App(V5LobbyMixin):
         if self.setup_dirty and self.config_confirmed:self.save_setup(quiet=True)
         if self.net_busy:return DIALOG.showinfo('Lobby','Eine Synchronisation läuft gerade.',parent=self.root)
         if self.bot_busy:return self.announce('Bitte Bot-Ereignis abwarten.')
+        if getattr(self,'v5_sim',None):
+            try:self.v5_sim.close()
+            except Exception as e:return self.error('Testlobby speichern',e)
+            self.persist_geometry();self.root.destroy();return
         if getattr(self,'v5_id',None):
             try:self.v5_runtime.close()
             except Exception as e:return self.error('Lobby speichern',e)

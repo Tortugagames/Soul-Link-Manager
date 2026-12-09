@@ -5,7 +5,7 @@ import base64, hashlib, json, logging, os, re, secrets, shutil, subprocess, sys,
 from pathlib import Path
 from version import VERSION, REPOSITORY, BRANCH
 ROOT=Path(__file__).resolve().parent.parent
-REQUIRED={'manager.py','core.py','engine.py','startsave.py','localdata.py','updater.py','version.py','desktop.py','design.py','live.py','lobbies.py','lobby_session.py','game_profiles.py','seed_transaction.py','seed_participant.py','v5_runtime.py','v5_ui.py'}
+REQUIRED={'manager.py','core.py','engine.py','startsave.py','localdata.py','updater.py','version.py','desktop.py','design.py','live.py','lobbies.py','lobby_session.py','game_profiles.py','seed_transaction.py','seed_participant.py','v5_runtime.py','v5_ui.py','v5_simulator.py'}
 MAX_FILE=8*1024*1024
 MAX_TOTAL=30*1024*1024
 API_REFRESH=180 # 2 unauthenticated API requests per 3 minutes, plus installation
@@ -152,7 +152,7 @@ def ensure_program_only(app):
     for p in app.iterdir():
         if p.is_symlink(): raise ValueError(f'Verknüpfung im Programmordner: {p.name}')
         if p.name=='__pycache__' and p.is_dir(): continue
-        if p.is_file() and (p.name in REQUIRED or p.name in {'test_manager.py','test_updater.py','test_desktop.py','test_live.py','test_lobbies.py','test_lobby_session.py','test_seed_transaction.py','test_game_profiles.py','test_distributed_seed.py','test_v5_runtime.py','_installed_manifest.json'}): continue
+        if p.is_file() and (p.name in REQUIRED or p.name in {'test_manager.py','test_updater.py','test_desktop.py','test_live.py','test_lobbies.py','test_lobby_session.py','test_seed_transaction.py','test_game_profiles.py','test_distributed_seed.py','test_v5_runtime.py','test_v5_simulator.py','test_v5_ui.py','_installed_manifest.json'}): continue
         if p.is_file() and (app/'_installed_manifest.json').is_file():
             old=check_manifest(json.loads((app/'_installed_manifest.json').read_text(encoding='utf-8')))
             if p.name in old['files']: continue

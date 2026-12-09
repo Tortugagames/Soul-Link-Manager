@@ -166,6 +166,10 @@ class V5LobbyMixin:
             return
         if row:
             self.v5_open(row["id"], True)
+        else:
+            from v5_simulator import Simulator
+            if Simulator.resume_needed(localdata.DATA_DIR):
+                self.v5_sim_start(automatic=True)
 
     def v5_connect(self, fn, automatic=False):
         if self.net_busy or self.busy or self.lobby_active():
