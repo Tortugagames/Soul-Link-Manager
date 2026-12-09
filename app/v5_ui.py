@@ -236,10 +236,14 @@ class V5LobbyMixin:
         if not self.v5_id or env["id"] != self.v5_id:
             return
         old, was_ready = self.v5_env, self.lobby_ready()
-        if old and old["session"] != env["session"]:
+        if old and (old["session"] != env["session"] or old["state"]["run_token"] != env["state"]["run_token"]):
             self.reader = live.Reader()
             self.live_sample = self.live_signature = None
             self.v5_fresh = False
+        elif old and old["state"]["live"][self.player] is not None and env["state"]["live"][self.player] is None:
+            # A peer timeout or explicit freshness invalidation requires a new
+            # sample even when the game itself has not changed.
+            self.live_sample = self.live_signature = None
         self.v5_env = env
         if self.remote:
             self.remote_connected = bool(env["state"]["connected"][1])

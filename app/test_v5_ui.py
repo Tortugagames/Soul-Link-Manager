@@ -119,3 +119,48 @@ class V5DesktopSmokeTests(unittest.TestCase):
                         app.v5_sim.close()
                     app.v5_runtime.close()
                 root.destroy()
+
+
+class V5FreshSnapshotTests(unittest.TestCase):
+    def make_app(self):
+        import json
+        state = core.fresh()
+        state.update(connected=[True, True], seeded=[True, True], seed_exists=[True, True], game=[True, True])
+        snap = dict(source="live", mons=[], badges=0)
+        sig = (state["run_token"], 1, json.dumps(snap, sort_keys=True, ensure_ascii=False))
+        app = SimpleNamespace(root=Mock(), live_tick=Mock(), lobby_active=lambda:True,
+                              live_busy=False, s=state, player=1, cfg={}, reader=Mock(),
+                              busy=False, pending_seed=None, config_confirmed=True,
+                              simulation=False, sim_pause_live=False, net_busy=False,
+                              game_active=True, live_sample=sig, live_signature=sig,
+                              publish_presence=Mock(), update_live_label=Mock(), worker=Mock(),
+                              act=Mock(return_value=True), v5_id="a"*32, v5_sim=None,
+                              v5_runtime=Mock(), v5_env={}, update_busy=False,
+                              local_seed_exists=lambda:True, v5_fresh=True)
+        app.v5_runtime.pending.return_value=False
+        app.v5_runtime.profiles.config.return_value={}
+        app.reader.read.return_value=dict(snap, active=True)
+        return app, snap
+
+    def test_same_sample_is_resubmitted_after_host_clears_snapshot(self):
+        app, snap = self.make_app()
+        manager.App.live_tick(app)
+        read, done, _ = app.worker.call_args.args
+        done(read())
+        app.act.assert_called_once_with("snapshot", snapshot=snap, run_token=app.s["run_token"])
+
+    def test_unchanged_acknowledged_sample_is_not_resubmitted(self):
+        app, snap = self.make_app()
+        app.s["live"][1] = dict(snap)
+        manager.App.live_tick(app)
+        read, done, _ = app.worker.call_args.args
+        done(read())
+        app.act.assert_not_called()
+
+    def test_sample_from_invalidated_reader_is_not_submitted(self):
+        app, _ = self.make_app()
+        app.publish_presence.side_effect = lambda: setattr(app, "reader", Mock())
+        manager.App.live_tick(app)
+        read, done, _ = app.worker.call_args.args
+        done(read())
+        app.act.assert_not_called()

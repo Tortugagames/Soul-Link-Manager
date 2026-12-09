@@ -42,3 +42,7 @@ Box inventory follows last valid in-game save, not arbitrary memory reads. The h
 
 ## Final candidate checks
 - Added test of actual Windows Tk construction and simulation/lobby navigation, offline deletion across hosted sessions, uncertain live sample invalidation, and changed-run reconnect. Display unknown badge counts instead of stale values. Real two-PC Azahar/ROM verification remains the final manual acceptance gate.
+
+## Additional release review
+- Re-submit unchanged local snapshots after the host invalidates a peer's live state. Discard samples from a replaced reader or a different run. Regression tests cover the missing-authoritative-snapshot case.
+- V4.6.3's existing updater requires disconnecting its temporary lobby. V5 persistence applies to V5-created lobbies, not retroactively to a deleted V4 temporary session. The standalone ROM/save remain outside the program updater. Real ROM and two-PC manual acceptance are still required before promotion to main.

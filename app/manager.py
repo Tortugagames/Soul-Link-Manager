@@ -697,12 +697,17 @@ class App(V5LobbyMixin,SimulatorMixin):
             if v5:self.v5_fresh=bool(active and track and snap['source']!='waiting')
             self.live_status={'live':'Azahar verbunden · Live-Team','save':'Spielstand verbunden · nach Speichern aktualisiert','waiting':snap.get('detail','Warte auf Pokémon Y / RPC')}[snap['source']]
             self.publish_presence();self.update_live_label()
+            # Presence can invalidate this reader/session synchronously.
+            if not current() or getattr(self,'update_busy',False):return
             if snap['source']=='waiting' or not active:
                 self.live_sample=None;self.live_signature=None;return
             if not track or self.busy or self.net_busy or self.pending_seed or self.simulation and self.sim_pause_live:return
             signature=json.dumps(snap,sort_keys=True,ensure_ascii=False)
             if self.live_sample!=(token,player,signature):self.live_sample=(token,player,signature);return
-            if self.s['live'][player]==snap or self.live_signature==(token,player,signature):return
+            # After a host timeout/reconnect the authoritative snapshot may
+            # be empty although the local game and its signature never changed.
+            # Resubmit it rather than permanently leaving the lobby unready.
+            if self.s['live'][player]==snap or (self.live_signature==(token,player,signature) and (not v5 or self.s['live'][player] is not None)):return
             if self.act('snapshot',snapshot=snap,run_token=token):self.live_signature=(token,player,signature)
         def read():
             if track:return reader.read(cfg)
