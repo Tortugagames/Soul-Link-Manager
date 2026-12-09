@@ -110,4 +110,27 @@ class LivePresenceInterfaceTests(unittest.TestCase):
             a=self.fake(cfg={'output':d},seed_failed=False)
             self.assertFalse(manager.App.local_seed_exists(a));p=pathlib.Path(d)/manager.engine.DEST;p.touch();self.assertTrue(manager.App.local_seed_exists(a));a.seed_failed=True;self.assertFalse(manager.App.local_seed_exists(a));a.seed_failed=False;p.unlink();self.assertFalse(manager.App.local_seed_exists(a))
 
+class BotFeedbackTests(unittest.TestCase):
+    def fake(self,**kwargs):
+        s=core.fresh();s['seeded']=[True,True]
+        a=SimpleNamespace(simulation=True,bot_connected=True,bot_busy=False,bot_generating=False,bot_game_active=True,bot_seed_job=None,bot_saved=None,s=s,root=Mock(),server=object(),publish_presence=Mock(),bot_feedback=Mock(),announce=Mock(),bot_event=Mock())
+        a.root.after.return_value='timer';a.finish_bot_seed=lambda:manager.App.finish_bot_seed(a);a.cancel_bot_seed=lambda:manager.App.cancel_bot_seed(a)
+        a.__dict__.update(kwargs);return a
+    def test_seed_timer_and_feedback(self):
+        a=self.fake();manager.App.begin_bot_seed(a);self.assertTrue(a.bot_generating);self.assertFalse(a.bot_game_active);a.publish_presence.assert_called_once();a.bot_feedback.assert_called_with('Bot-Seed wird erstellt …');delay,callback=a.root.after.call_args.args;self.assertEqual(delay,3500);callback();a.bot_event.assert_called_once_with('seed');self.assertIsNone(a.bot_seed_job)
+    def test_seed_timer_does_not_cross_runs(self):
+        a=self.fake();manager.App.begin_bot_seed(a);_,callback=a.root.after.call_args.args;a.s['run_token']='other';callback();a.bot_event.assert_not_called()
+    def test_bot_game_cannot_start_while_seed_generating(self):
+        a=self.fake(bot_generating=True,bot_game_active=False);manager.App.toggle_bot_game(a);a.announce.assert_called_with('Bot-Seed wird noch erstellt.');a.publish_presence.assert_not_called();self.assertFalse(a.bot_game_active)
+    def test_bot_game_open_close_feedback(self):
+        a=self.fake(bot_game_active=False);manager.App.toggle_bot_game(a);self.assertTrue(a.bot_game_active);a.bot_feedback.assert_called_with('Bot-Spiel gestartet.');manager.App.toggle_bot_game(a);self.assertFalse(a.bot_game_active);a.bot_feedback.assert_called_with('Bot-Spiel geschlossen.')
+    def test_bot_disconnect_cancels_pending_seed(self):
+        a=self.fake(bot_generating=True,bot_seed_job='timer');manager.App.toggle_bot(a);a.root.after_cancel.assert_called_once_with('timer');self.assertFalse(a.bot_connected);self.assertFalse(a.bot_generating);self.assertIsNone(a.bot_seed_job);a.bot_feedback.assert_called_with('Bot-Verbindung getrennt.')
+    def test_neon_outline_centrally_symmetric(self):
+        for w,h in ((390,60),(220,110),(640,90)):
+            for i in range(100):
+                x,y=manager.outline_point(w,h,12,i/100);u,v=manager.outline_point(w,h,12,i/100+.5);self.assertAlmostEqual(x+u,w);self.assertAlmostEqual(y+v,h);self.assertGreaterEqual(x,5-1e-8);self.assertLessEqual(x,w-5+1e-8)
+    def test_neon_color_mix_endpoints(self):
+        self.assertEqual(manager.NeonToast.mix('#171719','#ce3655',0),'#171719');self.assertEqual(manager.NeonToast.mix('#171719','#ce3655',1),'#ce3655')
+
 if __name__=='__main__':unittest.main()

@@ -1,4 +1,10 @@
-# Soul Link Manager 4.5.4 – Update-Stabilität
+# Soul Link Manager 4.5.5 – Bot-Simulation & LED-Toast
+
+## Neu in 4.5.5
+
+- Simulierte Bot-Seed-Erstellung endet automatisch nach 3,5 Sekunden oder über „Bot-Seed abschließen“. Anschließend Bot-Spiel separat starten. Verbindung, Generierung und Spielzustand melden ihren jeweiligen Status und zeigen eine Toast-Benachrichtigung. Abbruch beim Trennen, Beenden oder Run-Wechsel. Keine echte ROM-/Spielstandänderung.
+- Benachrichtigungen mit zwei gegenüberliegenden animierten LED-Lichtspuren entlang der abgerundeten Kontur; passend zum aktiven Theme. Animation nur während der Sichtbarkeit.
+- Die Update-Cache-Korrektur aus 4.5.4 bleibt enthalten.
 
 ## Neu in 4.5.4
 
