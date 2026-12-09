@@ -239,6 +239,8 @@ class SeedTransaction:
             if record["phase"] in ("committing", "committed"):
                 if record.get("result_token") != result_token:
                     raise ValueError("Widersprüchliche Run-Bestätigung.")
+                if _file_signature(self.dest) != record["new_rom"]:
+                    raise ValueError("Bestätigte ROM wurde verändert; kein automatisches Umbenennen.")
             elif record["phase"] == "installed":
                 self._safe()
                 if self._signatures() != (record["new_rom"], record["new_save"]):

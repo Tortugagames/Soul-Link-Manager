@@ -55,6 +55,16 @@ def offline_state(state):
     return state
 
 
+def current_pair(state, row):
+    if row["status"] in ("Tot", "Verloren"):
+        return True
+    if not all(state["live"]):
+        return False
+    observed = [{m["id"] for m in info.get("mons", [])} for info in state["live"]]
+    return all(ident in observed[p] if ident else bool(row["mons"][p])
+               for p, ident in enumerate(row.get("ids", [None, None])))
+
+
 def fresh_view(state):
     """No old living tracked member is displayed until it is observed again.
 
@@ -247,10 +257,22 @@ class LobbyStore:
             path, backup, deleted = self._paths(lobby_id)
             # Tombstone before deleting copies: interrupted deletion cannot
             # resurrect the lobby. Keep no run data in the tombstone.
-            _write(deleted, {"id": lobby_id, "owner": row["owner"], "deleted": time.time()})
+            _write(deleted, {"id": lobby_id, "owner": row["owner"], "member": row.get("member"), "deleted": time.time()})
             path.unlink(missing_ok=True)
             backup.unlink(missing_ok=True)
 
+
+    def deletion_notice(self, lobby_id, player_id, secret):
+        """Recognize former guests after deletion even when another lobby is hosted."""
+        with _LOCK:
+            _, _, deleted = self._paths(lobby_id)
+            if not deleted.is_file():
+                return None
+            value = _read(deleted)
+            member = value.get("member")
+            if not member or member["id"] != player_id or not hmac.compare_digest(member["digest"], credential_digest(secret)):
+                raise PermissionError("Mitgliedsschlüssel ungültig.")
+            return {"id": lobby_id, "owner": value["owner"], "deleted": True}
 
     def apply_remote_deletion(self, lobby_id, owner):
         """Apply an authenticated host's deletion notice to this guest cache."""

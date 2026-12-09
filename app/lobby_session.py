@@ -21,7 +21,7 @@ from lobbies import start_seed_job, seed_report, commit_seed_job
 PROTOCOL = 50
 LIMIT = 2 * 1024 * 1024
 ACTIONS = frozenset(("snapshot", "name", "encounter", "status", "assign",
-                     "classify", "correct", "correct_death", "progress"))
+                     "classify", "correct", "correct_death", "progress", "ready"))
 TERMINAL = frozenset(("done", "aborted"))
 
 
@@ -78,7 +78,7 @@ class LobbySession:
         if not member or payload.get("player_id") != member["id"] or not hmac.compare_digest(digest, member["digest"]):
             raise PermissionError("Mitgliedsschlüssel ungültig.")
 
-    def presence(self, player, connected, game=False, generating=False, seed_exists=None):
+    def presence(self, player, connected, game=False, generating=False, seed_exists=None, fresh=None):
         with self.lock:
             if self.deleted:
                 raise ValueError("Lobby wurde gelöscht.")
@@ -86,6 +86,13 @@ class LobbySession:
                 raise ValueError("Ungültiger Spieler.")
             n = core.presence(self.state, player, connected is True, game is True,
                               generating is True, seed_exists)
+            if fresh is False and n["live"][player] is not None:
+                if n is self.state:
+                    n = copy.deepcopy(n)
+                    n["rev"] += 1
+                n["live"][player] = None
+                for mon in n["observations"][player].values():
+                    mon["source"] = "offline"
             if n is not self.state:
                 self._publish(n)
             return self._envelope()
@@ -133,6 +140,9 @@ class LobbySession:
         with self.lock:
             if self.deleted or self.pending():
                 raise ValueError("Lobby gelöscht oder Seed-Auftrag bereits aktiv.")
+            previous = self.record.get("seed_job")
+            if previous and previous["phase"] == "done" and not all(v is True for v in self.state["seed_exists"]):
+                raise ValueError("Beide Spieler müssen die vorige Seed-Installation erst bestätigen.")
             job = start_seed_job(self.state)
             job["rolled_back"] = [False, False]
             n = copy.deepcopy(self.state)
@@ -186,6 +196,11 @@ class LobbySession:
             if payload.get("protocol") != PROTOCOL:
                 raise ValueError("Beide Manager benötigen das Lobby-Protokoll V5.")
             kind = payload.get("kind")
+            if kind != "discover" and payload.get("id") != self.record["id"]:
+                notice = self.store.deletion_notice(payload.get("id"), payload.get("player_id"), payload.get("secret"))
+                if notice:
+                    return dict(protocol=PROTOCOL, **notice)
+                raise PermissionError("Andere Lobby aktiv.")
             if kind == "discover":
                 if self.deleted:
                     raise ValueError("Lobby nicht verfügbar.")
@@ -217,7 +232,7 @@ class LobbySession:
                     return self._envelope()
                 connected = payload.get("connected") is True
                 self.guest_seen = time.monotonic() if connected else None
-                return self.presence(1, connected, payload.get("game"), payload.get("generating"), payload.get("seed_exists"))
+                return self.presence(1, connected, payload.get("game"), payload.get("generating"), payload.get("seed_exists"), payload.get("fresh"))
             if not self.state["connected"][1]:
                 raise SessionChanged("Gast muss sich erneut verbinden.")
             self.guest_seen = time.monotonic()
@@ -359,19 +374,19 @@ class LobbyClient:
             self.connected = False
             raise
 
-    def heartbeat(self, *, connected=True, game=False, generating=False, seed_exists=None):
+    def heartbeat(self, *, connected=True, game=False, generating=False, seed_exists=None, fresh=None):
         if not self.latest:
             raise ValueError("Zuerst mit der Lobby verbinden.")
         try:
             return self._request("heartbeat", run_token=self.latest["state"]["run_token"],
-                                 connected=connected, game=game, generating=generating, seed_exists=seed_exists)
+                                 connected=connected, game=game, generating=generating, seed_exists=seed_exists, fresh=fresh)
         except SessionChanged:
             if not connected:
                 raise
             # Rejoin only for presence; never silently replay a mutating action.
             self.connect(self.name, lobby_id=self.lobby_id)
             return self._request("heartbeat", run_token=self.latest["state"]["run_token"],
-                                 connected=connected, game=game, generating=generating, seed_exists=seed_exists)
+                                 connected=connected, game=game, generating=generating, seed_exists=seed_exists, fresh=False)
 
     def action(self, kind, **fields):
         state = self.latest["state"]
