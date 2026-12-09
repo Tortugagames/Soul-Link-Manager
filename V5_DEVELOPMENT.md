@@ -46,3 +46,6 @@ Box inventory follows last valid in-game save, not arbitrary memory reads. The h
 ## Additional release review
 - Re-submit unchanged local snapshots after the host invalidates a peer's live state. Discard samples from a replaced reader or a different run. Regression tests cover the missing-authoritative-snapshot case.
 - V4.6.3's existing updater requires disconnecting its temporary lobby. V5 persistence applies to V5-created lobbies, not retroactively to a deleted V4 temporary session. The standalone ROM/save remain outside the program updater. Real ROM and two-PC manual acceptance are still required before promotion to main.
+
+## Release decision
+The owner explicitly approved publishing V5.0.0 to main for the two-player real-world acceptance test after automated verification. The existing stable backup remains untouched. Release notes document fresh Windows install, private network requirements, and limitations; real ROM and two-PC verification are pending, not claimed as passed.

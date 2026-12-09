@@ -1,3 +1,30 @@
+# Soul Link Manager V5.0.0 – Lobby Update
+
+## Installation / gemeinsamer Start (Windows)
+
+1. Vor dem ersten V5-Praxistest Azahar schließen und vorhandene eigene ROMs sowie Pokémon-Y-Spielstände separat sichern. Beide Manager müssen V5.0.0 verwenden.
+2. Bestehende Installation V4.6.3: temporäre V4-Lobby trennen und über „Jetzt updaten“ aktualisieren. Der Updater ersetzt nur Programmdateien. Eine bereits gelöschte V4-Lobby wird nicht nachträglich zu einer V5-Lobby.
+3. Neue Installation: [Main-ZIP herunterladen](https://github.com/Tortugagames/Soul-Link-Manager/archive/refs/heads/main.zip), vollständig in einen normalen beschreibbaren Ordner entpacken und Start_Manager.bat ausführen. Python 3.10+ mit Tkinter ist erforderlich (getestet mit 3.12); keine pip-Pakete nötig.
+4. Jeder Spieler benötigt seine eigenen lokalen Dateien: Azahar, Java, PokeRandoZX.jar, eine eigene rechtmäßig bezogene Pokémon-Y-ROM und eine kompatible .rnqs-Randomizer-Einstellungsdatei. Unter Einstellungen → Pfade die eigene Einrichtung und den Pokémon-Y-Spielstandordner prüfen, bestätigen und speichern. Die ZIP enthält keine ROMs, Spielstände, Java oder Emulatoren.
+5. In Azahar unter Konfiguration → Debug RPC Server aktivieren, danach Azahar schließen. UDP 45987 bleibt nur lokal; nicht im Netzwerk freigeben.
+6. Beide PCs müssen sich über LAN oder ein privates VPN erreichen können. Bei Windows-Firewallabfrage nur das benötigte vertrauenswürdige private Netzwerk zulassen. Der Host erstellt unter Lobby eine neue benannte Lobby; der Gast gibt die erreichbare Host-IP (bei VPN die VPN-IP), Port 8765 und den Lobby-Code ein. Den HTTP-Port nicht ins öffentliche Internet weiterleiten. Kein Cloud-Dienst und kein GitHub-Konto für den Download nötig.
+7. Beide Emulatoren geschlossen lassen. Der Host startet „Gemeinsamen Seed erstellen“. Beide Manager führen ihre lokalen Randomizer aus. Erst nach beiderseitiger Installation wird der gemeinsame Run übernommen; anschließend startet jeder Manager sein Spiel. Die Einstellungen/ROMs bleiben lokal; es werden keine ROM-Dateien übertragen.
+8. Sobald beide Spiele und Seeds bereit und die aktuellen Spieldaten eingelesen sind, erscheinen die Run-Tabs. Im Spiel regelmäßig speichern, damit Box-Pokémon und Orden aktualisiert werden.
+
+## Fortsetzen und Aktualisieren
+
+- Pokémon Y schließen beendet die Lobby nicht. Manager schließen bzw. Verbindungsverlust trennt die Sitzung; die Lobby bleibt lokal gespeichert. Beim nächsten Start gespeicherte Lobby fortsetzen/verbinden. Der Host muss erreichbar sein; bei geänderter Adresse kann der Gast sie bearbeiten.
+- V5-Lobbys, Mitgliedschaften, Run-Zähler und Friedhof bleiben über künftige Updates erhalten. Während des Neustarts wird die Verbindung kurz unterbrochen; die Manager versuchen danach die gespeicherte Lobby erneut zu öffnen. Ein offener Seed-Auftrag muss zuerst abgeschlossen werden.
+- Jede V5-Lobby besitzt eigene lokale ROM-/Spielstandzuordnungen. Vorhandene Standalone-Daten werden nicht automatisch einer neuen Lobby zugeordnet; der erste gemeinsame Seed startet einen neuen Run.
+- Nur der Ersteller darf eine Lobby löschen. ROM und Spielstand bleiben zur Sicherheit lokal erhalten. Ein offline befindlicher Gast kann die Löschmeldung erst erhalten, wenn der Host wieder erreichbar ist und ein entsprechender Endpunkt antwortet.
+- Einstellungen → Entwickler enthält die persistente synthetische Testlobby. Sie verändert keine echten ROMs oder Spielstände.
+
+**Teststand:** 177 automatisierte Windows-Tests einschließlich Tk-Oberfläche, synchronisierter Test-Spieler, Rollback und Update-Wiederverbindung bestanden. Die tatsächliche gemeinsame Nutzung zweier echter Azahar-Installationen sowie echte Geschenk-Pokémon sind noch nicht praktisch geprüft. V4.6.3 bleibt unter backup/v4.6.3 gesichert.
+
+---
+
+## Historische Versionshinweise (V4)
+
 # Soul Link Manager 4.6.2 – Fensterstabilität
 
 ## Neu in 4.6.2
