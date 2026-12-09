@@ -7,8 +7,8 @@ import tkinter.font as tkfont
 from version import VERSION
 
 C=design.palette(desktop.prefs().get('theme','Crimson'))
-FONT='Segoe UI' if os.name=='nt' else 'DejaVu Sans'
-F=lambda n=10,w='normal':(FONT,n,w)
+FONT='Segoe UI' if os.name=='nt' else 'Liberation Sans'
+F=lambda n=10,w='normal':(FONT,max(1,round(n*1.12)),w)
 
 def rounded(canvas,x1,y1,x2,y2,r,**kw):
     r=max(0,min(r,(x2-x1)/2,(y2-y1)/2))
@@ -19,40 +19,80 @@ def rounded(canvas,x1,y1,x2,y2,r,**kw):
     return canvas.create_polygon(*points,**kw)
 
 def surface(canvas,x1,y1,x2,y2,r,fill,top=None,edge=None,tag=None):
-    """Subtle layered surface. Keep solid interior behind native Tk controls."""
-    tags=() if tag is None else (tag,)
-    rounded(canvas,x1,y1,x2,y2,r,fill=fill,outline='',tags=tags)
-    if top and top!=fill and x2-x1>4 and y2-y1>4:
-        h=min(28,(y2-y1)/2)
-        for k in range(8):
-            yy=y1+1+k*h/8;d=max(0,r-(yy-y1));inset=r-math.sqrt(max(0,r*r-d*d))
-            canvas.create_line(x1+inset+1,yy,x2-inset-1,yy,fill=design.mix(top,fill,k/8),width=max(1,h/8+1),tags=tags)
-    if edge:rounded(canvas,x1,y1,x2,y2,r,fill='',outline=edge,width=1,tags=tags)
+    """Cached antialiased raster edges; flat native widgets remain fully interactive."""
+    w,h=round(x2-x1),round(y2-y1)
+    if w<2 or h<2:return
+    outer=canvas.cget('bg');key=(w,h,int(r),fill,top or fill,edge or fill,outer)
+    root=canvas._root();cache=getattr(root,'_slm_surfaces',None)
+    if cache is None:cache={};root._slm_surfaces=cache
+    if key not in cache:
+        cache[key]=tk.PhotoImage(master=root,data=base64.b64encode(design.panel_png(*key)))
+        while len(cache)>32 or sum(k[0]*k[1] for k in cache)>6000000:
+            if len(cache)<=1:break
+            cache.pop(next(iter(cache)))
+    image=cache[key];canvas._surface_image=image
+    canvas.create_image(x1,y1,anchor='nw',image=image,tags=() if tag is None else (tag,))
 
 class Ribbon(tk.Canvas):
-    """A slim branded header with the flowing red highlight from the reference."""
-    def __init__(self,parent):
-        super().__init__(parent,height=54,bg=C['bg'],bd=0,highlightthickness=0)
-        self.bind('<Configure>',self.paint)
-        self.image=None
+    """Branded chrome, with working native Windows window controls when available."""
+    def __init__(self,parent,app):
+        super().__init__(parent,height=68,bg=C['bg'],bd=0,highlightthickness=0)
+        self.app=app;self.integrated=False;self.image=None;self.hot=None;self.press=None
+        self.bind('<Configure>',self.paint);self.bind('<Motion>',self.motion);self.bind('<Leave>',self.leave)
+        self.bind('<Button-1>',self.down);self.bind('<ButtonRelease-1>',self.up);self.bind('<Double-Button-1>',self.double)
     def paint(self,e=None):
         w,h=self.winfo_width(),self.winfo_height()
         if w<10:return
         self.delete('all')
-        # Smooth downsampled gradient with a quiet curved light ribbon.
-        self.image=tk.PhotoImage(master=self,data=base64.b64encode(design.ribbon_png(w,h,C['bg'],C['red'])))
+        self.image=tk.PhotoImage(master=self,data=base64.b64encode(design.ribbon_png(((w+63)//64)*64,h,C['bg'],C['red'])))
         self.create_image(0,0,image=self.image,anchor='nw')
-        design.draw_icon(self,'pokeball',16,13,C['red'],28)
-        self.create_text(55,27,text='Soul Link Manager',font=F(16,'bold'),fill=C['text'],anchor='w')
-        x=55+tkfont.Font(self,font=F(16,'bold')).measure('Soul Link Manager')+16
-        rounded(self,x,13,x+86,41,14,fill=C['soft'],outline=design.mix(C['red'],C['bg'],.25))
-        self.create_text(x+43,27,text='V'+VERSION,font=F(10,'bold'),fill=C['danger'])
-        self.create_line(0,h-1,w,h-1,fill=C['edge'])
+        design.draw_icon(self,'pokeball',25,18,C['red'],32)
+        self.create_text(70,h/2,text='Soul Link Manager',font=F(16,'bold'),fill=C['text'],anchor='w')
+        x=70+tkfont.Font(self,font=F(16,'bold')).measure('Soul Link Manager')+20
+        self.pill_image=tk.PhotoImage(master=self,data=base64.b64encode(design.panel_png(95,h-34,17,design.mix(C['side'],C['red'],.13),design.mix(C['side'],C['red'],.19),C['red'],None)));self.create_image(x,17,anchor='nw',image=self.pill_image)
+        self.create_text(x+46,h/2,text='V'+VERSION,font=F(12,'bold'),fill=C['danger'])
+        self.create_line(0,h-1,w,h-1,fill=C['edge']);self.paint_controls()
+    def paint_controls(self):
+        self.delete('controls')
+        if not self.integrated:return
+        w,h=self.winfo_width(),self.winfo_height()
+        for j,key in enumerate(('min','max','close')):
+            x=w-150+j*50;cx=x+25;cy=h/2
+            if self.hot==key:self.create_rectangle(x,0,x+50,h,fill=C['red'] if key=='close' else C['raised'],outline='',tags='controls')
+            kw=dict(fill=C['text'],width=1.8,capstyle='round',tags='controls')
+            if key=='min':self.create_line(cx-8,cy,cx+8,cy,**kw)
+            elif key=='max':
+                if self.app.root.state()=='zoomed':
+                    self.create_rectangle(cx-5,cy-8,cx+8,cy+5,outline=C['text'],width=1.5,tags='controls');self.create_rectangle(cx-8,cy-5,cx+5,cy+8,fill=C['bg'],outline=C['text'],width=1.5,tags='controls')
+                else:self.create_rectangle(cx-7,cy-7,cx+7,cy+7,outline=C['text'],width=1.8,tags='controls')
+            else:self.create_line(cx-7,cy-7,cx+7,cy+7,**kw);self.create_line(cx-7,cy+7,cx+7,cy-7,**kw)
+    def hit(self,x):
+        i=(x-(self.winfo_width()-150))//50
+        return ('min','max','close')[i] if self.integrated and 0<=i<3 else None
+    def motion(self,e):
+        hot=self.hit(e.x)
+        if hot!=self.hot:self.hot=hot;self.paint_controls()
+    def leave(self,e=None):self.hot=None;self.paint_controls()
+    def down(self,e):
+        self.press=self.hit(e.x)
+        if self.integrated and not self.press:desktop.drag_caption(self.app.root)
+    def up(self,e):
+        key=self.hit(e.x);old=self.press;self.press=None
+        if key and key==old:
+            if key=='min':self.app.root.iconify()
+            elif key=='max':self.toggle_max()
+            else:self.app.close()
+    def toggle_max(self):
+        if not self.integrated:return
+        root=self.app.root
+        root.state('normal' if root.state()=='zoomed' else 'zoomed');self.paint_controls();root.after_idle(self.app.refresh_chrome)
+    def double(self,e):
+        if not self.hit(e.x):self.toggle_max()
 
 class Button(tk.Canvas):
     def __init__(self,parent,text,command,*,accent=False,bg=None,nav=False,icon=None):
-        self.accent=accent; self.icon=icon; self.compact=False; self.drawn=None; self.hover_amount=0.0; self.hover_job=None; self.base=C['red'] if accent else C['raised']; self.hover=C['hover'] if accent else C['edge']; self.command=command; self.label=text; self.nav=nav; self.active=False; self.enabled=True; self.inside=False; self.parentbg=bg or parent.cget('bg'); self.fg_override=None; self.textfont=tkfont.Font(parent,font=F(11,'bold')); self.label_width=self.textfont.measure(text)
-        super().__init__(parent,bg=self.parentbg,highlightthickness=0,bd=0,height=design.BUTTON_HEIGHT,width=max(110,self.label_width+32+(26 if icon else 0)),cursor='hand2',takefocus=True)
+        self.accent=accent; self.icon=icon; self.compact=False; self.drawn=None; self.hover_amount=0.0; self.hover_job=None; self.base=C['red'] if accent else C['raised']; self.hover=C['hover'] if accent else C['edge']; self.command=command; self.label=text; self.nav=nav; self.active=False; self.enabled=True; self.inside=False; self.parentbg=bg or parent.cget('bg'); self.fg_override=None; self.textfont=tkfont.Font(parent,font=F(13 if nav else 12,'bold')); self.label_width=self.textfont.measure(text)
+        super().__init__(parent,bg=self.parentbg,highlightthickness=0,bd=0,height=design.BUTTON_HEIGHT,width=max(110,self.label_width+24+(30 if icon else 0)),cursor='hand2',takefocus=True)
         self.tip=None; self.tip_job=None; self.bind('<Configure>',self.draw); self.bind('<Enter>',lambda e:self.over(True)); self.bind('<Leave>',lambda e:self.over(False)); self.bind('<Button-1>',lambda e:self.focus_set()); self.bind('<ButtonRelease-1>',lambda e:self.click() if 0<=e.x<self.winfo_width() and 0<=e.y<self.winfo_height() else None); self.bind('<Return>',lambda e:self.click()); self.bind('<space>',lambda e:self.click()); self.bind('<FocusIn>',self.draw); self.bind('<FocusOut>',self.draw)
     def over(self,b):
         self.inside=b
@@ -86,17 +126,22 @@ class Button(tk.Canvas):
         w,h=self.winfo_width(),self.winfo_height(); signature=(w,h,self.label,self.hover_amount,self.active,self.enabled,self.compact,self.focus_get()==self)
         if signature==self.drawn:return
         self.drawn=signature; self.delete('all'); fill=self.blend(self.base,self.hover)
-        if self.nav: fill=C['soft'] if self.active else self.blend(C['navbase'] if self.parentbg==C['side'] else self.parentbg,C['navhover'])
-        if not self.enabled: fill=C['card']
+        if self.nav:
+            fill=design.mix(C['red'],C['side'],.30) if self.active else self.blend(self.parentbg,design.mix(self.parentbg,C['text'],.075))
+        if not self.enabled:fill=design.mix(self.parentbg,C['card'],.65)
         if w<4 or h<4:return
-        surface(self,1,1,w-1,h-1,12,fill,design.mix(fill,C['text'],.045),C['muted'] if self.focus_get()==self else (design.mix(fill,C['red'],.32) if self.active else fill))
-        color=(self.fg_override or (C['accent_text'] if self.accent else C['text'])) if self.enabled else C['disabled']
-        if self.nav and self.active:rounded(self,3,10,6,h-10,2,fill=C['red'],outline='')
+        if not self.nav or self.active or self.hover_amount>0 or self.focus_get()==self:
+            top=design.mix(fill,C['text'],.065 if not self.active else .10)
+            border=C['muted'] if self.focus_get()==self and not self.active else design.mix(fill,C['red'],.26) if self.active or self.accent and self.enabled else design.mix(fill,C['text'],.045)
+            surface(self,1,1,w-1,h-1,16,fill,top,border)
+        color=(self.fg_override or (C['accent_text'] if self.accent or self.nav and self.active else C['text'])) if self.enabled else C['disabled']
+        size=26 if self.nav else 23
+        if self.compact:size=23
         if self.icon:
-            x=(w-20)/2 if self.compact else 16 if self.nav else max(8,(w-self.textfont.measure(self.label)-28)/2)
-            design.draw_icon(self,self.icon,x,(h-20)/2,C['danger'] if self.nav and self.active else color,20)
+            x=(w-size)/2 if self.compact else 20 if self.nav else max(8,(w-self.textfont.measure(self.label)-size-10)/2)
+            design.draw_icon(self,self.icon,x,(h-size)/2,color,size)
         if not self.compact:
-            self.create_text(46 if self.nav and self.icon else 15 if self.nav else w/2+(14 if self.icon else 0),h/2,text=self.label,anchor='w' if self.nav else 'center',font=F(11,'bold' if self.active or not self.nav else 'normal'),fill=color,width=max(1,w-(53 if self.nav and self.icon else 35 if self.icon else 16)))
+            self.create_text(59 if self.nav and self.icon else 20 if self.nav else w/2+(16 if self.icon else 0),h/2,text=self.label,anchor='w' if self.nav else 'center',font=F(13 if self.nav else 12,'bold' if self.active or not self.nav else 'normal'),fill=color,width=max(1,w-(67 if self.nav and self.icon else 40 if self.icon else 20)))
 
     def set_enabled(self,b): self.enabled=b; self.configure(cursor='hand2' if b else 'arrow',takefocus=b); self.draw()
 
@@ -231,12 +276,12 @@ def entry(parent,var):
 def card(parent,title='',subtitle=''):
     a=Card(parent); b=a.body
     if title:
-        head=tk.Frame(b,bg=C['card']);head.pack(fill='x',pady=(0,14))
-        tile=tk.Canvas(head,width=46,height=46,bg=C['card'],highlightthickness=0,bd=0);tile.pack(side='left',padx=(0,14))
-        rounded(tile,1,1,45,45,11,fill=C['soft'],outline='');design.draw_icon(tile,design.section_icon(title),10,10,C['danger'],26)
+        head=tk.Frame(b,bg=C['card']);head.pack(fill='x',pady=(0,22))
+        tile=tk.Canvas(head,width=62,height=62,bg=C['card'],highlightthickness=0,bd=0);tile.pack(side='left',padx=(0,20))
+        surface(tile,1,1,61,61,15,C['soft'],design.mix(C['soft'],C['red'],.23));design.draw_icon(tile,design.section_icon(title),14,14,C['danger'],34)
         words=tk.Frame(head,bg=C['card']);words.pack(side='left',fill='x',expand=True)
-        label(words,title,17,bold=True).pack(fill='x')
-        if subtitle:label(words,subtitle,10,muted=True,wraplength=850).pack(fill='x',pady=(4,0))
+        label(words,title,22,bold=True).pack(fill='x')
+        if subtitle:label(words,subtitle,12,muted=True,wraplength=1300).pack(fill='x',pady=(4,0))
     elif subtitle:label(b,subtitle,10,muted=True,wraplength=850).pack(fill='x',pady=(0,12))
     return a,b
 
@@ -265,7 +310,7 @@ class Dialogs:
         bar=tk.Frame(body,bg=C['card']);bar.pack(fill='x',pady=(8,0)); Button(bar,'Bestätigen' if mode=='yesno' else 'OK',lambda:finish(True),accent=True).pack(side='right');
         if mode in ('yesno','string','integer'):Button(bar,'Abbrechen',lambda:finish(False)).pack(side='right',padx=8)
         win.protocol('WM_DELETE_WINDOW',lambda:finish(False));win.bind('<Escape>',lambda e:finish(False));win.bind('<Return>',lambda e:finish(True) if mode!='yesno' else None)
-        win.geometry(f'494x{250 if field is None else 310}');win.update_idletasks();height=max(190,body.winfo_reqheight()+60);win.geometry(f'494x{height}+{max(0,parent.winfo_rootx()+(parent.winfo_width()-494)//2)}+{max(0,parent.winfo_rooty()+(parent.winfo_height()-height)//2)}');win.deiconify();win.grab_set()
+        win.geometry(f'494x{250 if field is None else 310}');win.update_idletasks();height=max(190,body.winfo_reqheight()+60);win.geometry(f'494x{height}+{max(0,parent.winfo_rootx()+(parent.winfo_width()-494)//2)}+{max(0,parent.winfo_rooty()+(parent.winfo_height()-height)//2)}');win.deiconify();desktop.dark_caption(win,C['side'],C['text']);win.grab_set()
         if field:field.focus_set();field.select_range(0,'end')
         win.wait_window();return result[0]
     def askyesno(self,title,msg,*,parent):return self.ask(title,msg,parent,'yesno')
@@ -279,11 +324,18 @@ class PairList(tk.Frame):
     """Two independent sprite cells per row; retain selection and unchanged widgets."""
     def __init__(self,parent,app,grave=False):
         super().__init__(parent,bg=C['card']);self.app=app;self.grave=grave;self.rows={};self.selected=None;self.token=None
-        self.header_shell=Card(self,fill=C['raised'],padding=10,radius=13,minheight=48);self.header_shell.pack(fill='x',pady=(0,4));self.header=self.header_shell.body;self.headers=[]
+        self.header_shell=Card(self,fill=C['raised'],padding=10,radius=16,minheight=56);self.header_shell.pack(fill='x',pady=(0,9));self.header=self.header_shell.body;self.headers=[]
         for i,title in enumerate(('Gebiet','','','Status')):
-            cell=label(self.header,title,11,bold=True);cell.grid(row=0,column=i,sticky='ew',padx=10,pady=3);self.headers.append(cell)
+            cell=label(self.header,title,14,bold=True);cell.grid(row=0,column=i,sticky='ew',padx=10,pady=3);self.headers.append(cell)
         self.columns(self.header)
-        self.empty=label(self,'Noch keine verstorbenen Paare.' if grave else 'Noch keine vollständigen Soul Links.',10,muted=True)
+        self.empty=label(self,'Noch keine verstorbenen Paare.' if grave else 'Noch keine vollständigen Soul Links.',12,muted=True);self.sprite_mode=None;self.bind('<Configure>',self.resize_sprites)
+    def resize_sprites(self,e=None):
+        mode='large' if self.winfo_width()>=1050 else True if self.winfo_width()<650 else False
+        if mode==self.sprite_mode:return
+        self.sprite_mode=mode
+        for frame,signature,sprites in self.rows.values():
+            for species,sprite in zip(signature[4],sprites):
+                if species:self.app.load_sprite(species,sprite,small=mode)
     @staticmethod
     def columns(row):
         for i,w in enumerate((2,3,3,2)):row.columnconfigure(i,weight=w,uniform='paircol')
@@ -315,23 +367,30 @@ class PairList(tk.Frame):
             if existing and existing[1]==signature:
                 existing[0].set_selected(self.selected==i)
                 for j,widget in enumerate(existing[2]):
-                    if species[j] and not widget.cget('image'):self.app.load_sprite(species[j],widget)
+                    if species[j] and not widget.cget('image'):self.app.load_sprite(species[j],widget,small=self.sprite_mode or False)
                 continue
-            frame=Card(self,fill=C['row'],padding=10,radius=16,minheight=104);frame.selected=self.selected==i;body=frame.body;self.columns(body)
-            if existing:frame.pack(fill='x',pady=3,before=existing[0]);existing[0].destroy()
+            frame=Card(self,fill=C['row'],padding=14,radius=20,minheight=138);frame.selected=self.selected==i;body=frame.body;self.columns(body)
+            if existing:frame.pack(fill='x',pady=5,before=existing[0]);existing[0].destroy()
             else:
                 later=next((self.rows[k][0] for k in sorted(self.rows) if k>i),None)
-                frame.pack(fill='x',pady=3,**({'before':later} if later else {}))
-            label(body,pair['area'],12,bold=True,wraplength=140).grid(row=0,column=0,sticky='ew',padx=10,pady=6)
+                frame.pack(fill='x',pady=5,**({'before':later} if later else {}))
+            label(body,pair['area'],16,bold=True,wraplength=170).grid(row=0,column=0,sticky='ew',padx=10,pady=6)
             sprites=[]
             for j in range(2):
                 cell=tk.Frame(body,bg=C['row']);cell.grid(row=0,column=j+1,sticky='ew',padx=6,pady=3)
-                sprite=label(cell,'◉' if pair['mons'][j] else '–',13,muted=True);sprite.pack(side='left',padx=(0,4));sprites.append(sprite)
-                if species[j]:self.app.load_sprite(species[j],sprite)
-                label(cell,pair['mons'][j] or 'Offen',11,wraplength=135).pack(side='left',fill='x',expand=True)
+                if j==1:
+                    separator=tk.Frame(cell,bg=C['edge'],width=1,height=56);separator.pack(side='left',padx=(0,12))
+                sprite=label(cell,'◉' if pair['mons'][j] else '–',13,muted=True);sprite.pack(side='left',padx=(0,12));sprites.append(sprite)
+                if species[j]:self.app.load_sprite(species[j],sprite,small=self.sprite_mode or False)
+                label(cell,pair['mons'][j] or 'Offen',15,wraplength=170).pack(side='left',fill='x',expand=True)
             cell=tk.Frame(body,bg=C['row']);cell.grid(row=0,column=3,sticky='ew',padx=6,pady=5)
             color=C['danger'] if pair['status'] in ('Tot','Verloren') else C['green'] if pair['status']=='Team' else C['muted']
-            status=tk.Canvas(cell,height=32,width=96,bg=C['row'],bd=0,highlightthickness=0);status.pack(anchor='w');rounded(status,1,1,95,31,15,fill=design.mix(C['row'],color,.09),outline=color);status.create_text(48,16,text=pair['status'],font=F(10,'bold'),fill=color)
+            status=tk.Canvas(cell,height=42,width=1,bg=C['row'],bd=0,highlightthickness=0);status.pack(fill='x')
+            def draw_status(e,canvas=status,ink=color,text=pair['status']):
+                w=min(112,e.width);canvas.delete('all')
+                if w<20:return
+                surface(canvas,1,1,w-1,41,20,design.mix(C['row'],ink,.10),design.mix(C['row'],ink,.14),ink);canvas.create_text(w/2,21,text=text,font=F(13 if w>=88 else 10,'bold'),fill=ink)
+            status.bind('<Configure>',draw_status)
             if cause:label(cell,cause,8,muted=True,wraplength=95).pack(fill='x')
             def bind(w):
                 w.bind('<Button-1>',lambda e,n=i:self.select(n));w.configure(cursor='hand2')
@@ -345,11 +404,11 @@ class App:
         try: self.cfg=engine.read_config(); self.config_confirmed=bool(self.cfg.get('confirmed_original',False))
         except Exception as e: self.cfg={}; self.config_error=str(e)
         self.appearance=desktop.prefs(); self.collapsed=bool(self.appearance.get('collapsed',False)); self.geometry_job=None; self.stats_player='Beide'; self.settings_tab='general'; self.reader=live.Reader(); self.pending_seed=None; self.seed_receipt=localdata.DATA_DIR/'pending_seed.json'; self.live_status='Warte auf Pokémon Y'; self.live_busy=False; self.live_signature=None; self.live_sample=None; self.sprite_images={}; self.sprite_pending={}; self.normal_geometry=None
-        self.launch_busy=False;self.seed_generating=False;self.seed_failed=False;self.bot_game_active=False;self.bot_generating=False;self.bot_seed_job=None;self.bot_auto_seed_token=None;self.bot_saved=None;self.game_active=False;self.remote_connected=False; self.simulation=False; self.bot_connected=False; self.bot_busy=False; self.sim_pause_live=False; self.bot_message='Noch kein Ereignis'; self.sprite_retry={}; self.small_sprites={}
+        self.launch_busy=False;self.seed_generating=False;self.seed_failed=False;self.bot_game_active=False;self.bot_generating=False;self.bot_seed_job=None;self.bot_auto_seed_token=None;self.bot_saved=None;self.game_active=False;self.remote_connected=False; self.simulation=False; self.bot_connected=False; self.bot_busy=False; self.sim_pause_live=False; self.bot_message='Noch kein Ereignis'; self.sprite_retry={}; self.small_sprites={}; self.large_sprites={}
         self.local_name=str(self.appearance.get('player_name') or self.s['players'][0]).strip()[:40] or 'Spieler 1'
         self.appearance['player_name']=self.local_name; self.sync_local_identity()
         root.title(desktop.TITLE); root.geometry('1220x820'); root.minsize(850,650); root.configure(bg=C['bg']); root.protocol('WM_DELETE_WINDOW',self.close); desktop.set_icon(root)
-        self.restore_geometry(); root.bind('<Configure>',self.queue_geometry,add='+')
+        self.restore_geometry(); root.bind('<Configure>',self.queue_geometry,add='+');root.bind('<Map>',lambda e:self.root.after_idle(self.refresh_chrome) if e.widget==self.root and hasattr(self,'ribbon') else None,add='+')
         self.apply_styles()
         self.shell(); self.show('lobby'); self.root.after(70,self.drain); self.root.after(1400,self.poll); self.root.after(1000,self.tick)
         if self.config_error: self.root.after(100,lambda:DIALOG.showerror('Konfiguration',self.config_error,parent=root))
@@ -364,35 +423,38 @@ class App:
         style.configure('TCombobox',bordercolor=C['edge'],lightcolor=C['edge'],darkcolor=C['edge'],selectbackground=C['raised'],selectforeground=C['text']); style.configure('Vertical.TScrollbar',width=9,relief='flat',lightcolor=C['bg'],darkcolor=C['bg'],bordercolor=C['bg']); style.layout('Vertical.TScrollbar',[('Vertical.Scrollbar.trough',{'sticky':'ns','children':[('Vertical.Scrollbar.thumb',{'expand':'1','sticky':'nswe'})]})]); style.map('Vertical.TScrollbar',background=[('active',C['muted'])]); style.configure('Horizontal.TScrollbar',lightcolor=C['bg'],darkcolor=C['bg'],bordercolor=C['bg'])
 
     def shell(self):
-        self.ribbon=Ribbon(self.root);self.ribbon.pack(side='top',fill='x')
-        side=tk.Frame(self.root,bg=C['side'],width=238); side.pack(side='left',fill='y'); side.pack_propagate(False); self.side=side
-        brand=tk.Frame(side,bg=C['side']); brand.pack(fill='x',padx=12,pady=(14,8)); raw=base64.b64decode(desktop.ICON_DATA); _,_,_,_,_,_,length,offset=struct.unpack_from('<BBBBHHII',raw,6+16); self.brand_image=tk.PhotoImage(data=base64.b64encode(raw[offset:offset+length])); self.brand_icon=tk.Label(brand,image=self.brand_image,bg=C['side'],bd=0); self.brand_icon.pack(side='left',padx=(3,6)); self.brand=label(brand,'Navigation',12,bold=True); self.brand.pack(side='left'); self.toggle=Button(brand,'',self.toggle_sidebar,nav=True,icon='menu'); self.toggle.configure(width=38,height=38); self.toggle.compact=True; self.toggle.pack(side='right')
-        self.version_label=label(side,'POKÉMON Y  /  V'+VERSION,9,muted=True); self.version_label.pack(fill='x',padx=20,pady=(0,10))
-        self.identity=label(side,self.local_name,11,bold=True,wraplength=205); self.identity.pack(fill='x',padx=16,pady=(0,8))
-        self.play_button=Button(side,'Spiel starten',self.quick_launch,accent=True,icon='play');self.play_button.base='#ce3655';self.play_button.hover='#df526e';self.play_button.pack(fill='x',padx=12,pady=(0,8))
-        bottom=tk.Frame(side,bg=C['side']); bottom.pack(side='bottom',fill='x',padx=12,pady=10);self.bottom=bottom
+        self.ribbon=Ribbon(self.root,self);self.ribbon.pack(side='top',fill='x');self.root.after_idle(self.refresh_chrome)
+        side=tk.Frame(self.root,bg=C['side'],width=268); side.pack(side='left',fill='y');side.pack_propagate(False);self.side=side
+        brand=tk.Frame(side,bg=C['side']);brand.pack(fill='x',padx=14,pady=(10,8));self.brand=brand
+        self.identity=label(brand,self.local_name,12,bold=True,wraplength=190);self.identity.pack(side='left',fill='x',expand=True)
+        self.toggle=Button(brand,'Navigation ein-/ausklappen',self.toggle_sidebar,nav=True,icon='menu');self.toggle.configure(width=38,height=38);self.toggle.compact=True;self.toggle.pack(side='right')
+        self.play_button=Button(side,'Spiel starten',self.quick_launch,accent=True,icon='play');self.play_button.base='#ce2854';self.play_button.hover='#ed4c75';self.play_button.pack(fill='x',padx=13,pady=(0,8))
+        bottom=tk.Frame(side,bg=C['side']); bottom.pack(side='bottom',fill='x',padx=14,pady=10);self.bottom=bottom
         tk.Frame(bottom,bg=C['edge'],height=1).pack(fill='x',pady=(0,8))
         self.connection=label(bottom,'Keine aktive Lobby',9,muted=True);self.connection.pack(fill='x',pady=(0,4))
         self.update_status=label(bottom,'V'+VERSION+' · Prüfe …',9,muted=True,wraplength=202);self.update_status.pack(fill='x',pady=(0,6))
         self.update_button=Button(bottom,'Updaten',self.install_update,accent=True,icon='download');self.update_button.pack(fill='x');self.update_button.set_enabled(False)
         # Only the navigation scrolls; the primary action and updater stay accessible.
-        nav_wrap=tk.Frame(side,bg=C['side']);nav_wrap.pack(fill='both',expand=True,padx=6);self.nav_canvas=tk.Canvas(nav_wrap,bg=C['side'],highlightthickness=0,bd=0,yscrollincrement=0);self.nav_scroll=ttk.Scrollbar(nav_wrap,orient='vertical',command=self.nav_canvas.yview);self.nav_canvas.configure(yscrollcommand=self.nav_scroll.set);self.nav_canvas.pack(side='left',fill='both',expand=True,padx=(0,9))
+        nav_wrap=tk.Frame(side,bg=C['side']);nav_wrap.pack(fill='both',expand=True,padx=7);self.nav_canvas=tk.Canvas(nav_wrap,bg=C['side'],highlightthickness=0,bd=0,yscrollincrement=0);self.nav_scroll=ttk.Scrollbar(nav_wrap,orient='vertical',command=self.nav_canvas.yview);self.nav_canvas.configure(yscrollcommand=self.nav_scroll.set);self.nav_canvas.pack(side='left',fill='both',expand=True,padx=(0,6))
         self.nav_frame=tk.Frame(self.nav_canvas,bg=C['side']);self.nav_window=self.nav_canvas.create_window(0,0,anchor='nw',window=self.nav_frame)
         self.nav_canvas.bind('<Configure>',lambda e:(self.nav_canvas.itemconfigure(self.nav_window,width=e.width),self.resize_nav()))
         self.nav_frame.bind('<Configure>',self.resize_nav)
         nav={k:(t,ic) for k,t,ic in design.NAV}
         def nav_button(parent,k):
-            t,ic=nav[k];b=Button(parent,t,lambda k=k:self.show(k),nav=True,icon=ic);b.pack(fill='x',padx=6,pady=3);self.buttons[k]=b;b.bind('<FocusIn>',lambda e,b=b:self.reveal_nav(b),add='+')
+            t,ic=nav[k];b=Button(parent,t,lambda k=k:self.show(k),nav=True,icon=ic);b.pack(fill='x',padx=6,pady=1);self.buttons[k]=b;b.bind('<FocusIn>',lambda e,b=b:self.reveal_nav(b),add='+')
         for k in ('randomizer','settings'):nav_button(self.nav_frame,k)
-        tk.Frame(self.nav_frame,bg=C['side'],height=18).pack(fill='x')
+        tk.Frame(self.nav_frame,bg=C['side'],height=9).pack(fill='x')
         nav_button(self.nav_frame,'lobby')
-        self.lobby_group=tk.Frame(self.nav_frame,bg=C['navgroup']);self.lobby_group_label=label(self.lobby_group,'AKTIVE LOBBY',9,muted=True,bold=True);self.lobby_group_label.pack(fill='x',padx=12,pady=(8,3))
+        self.lobby_group=tk.Frame(self.nav_frame,bg=C['navgroup']);self.lobby_group_label=label(self.lobby_group,'AKTIVE LOBBY',9,muted=True,bold=True);self.lobby_group_label.pack(fill='x',padx=12,pady=(4,2))
         for k in ('overview','pairs','live','stats','grave'):nav_button(self.lobby_group,k)
         self.refresh_navigation();self.set_sidebar(self.collapsed,save=False)
         main=tk.Frame(self.root,bg=C['bg']); main.pack(side='left',fill='both',expand=True)
-        head=tk.Frame(main,bg=C['bg']); head.pack(fill='x',padx=28,pady=(20,15)); self.title=label(head,'',26,bold=True); self.title.pack(side='left'); self.head_status=label(head,'',10,muted=True); self.head_status.pack(side='right')
-        wrap=tk.Frame(main,bg=C['bg']); wrap.pack(fill='both',expand=True,padx=(24,12),pady=(0,16)); self.canvas=tk.Canvas(wrap,bg=C['bg'],highlightthickness=0,yscrollincrement=0); self.main_scroll=ttk.Scrollbar(wrap,orient='vertical',command=self.canvas.yview); self.canvas.configure(yscrollcommand=self.main_scroll.set); self.canvas.pack(side='left',fill='both',expand=True,padx=(0,9)); self.content=tk.Frame(self.canvas,bg=C['bg']); self.content_id=self.canvas.create_window(0,0,anchor='nw',window=self.content); self.canvas.bind('<Configure>',self.resize_content); self.content.bind('<Configure>',self.queue_scrollregion); self.root.bind_all('<MouseWheel>',self.wheel); self.root.bind_all('<Button-4>',self.wheel); self.root.bind_all('<Button-5>',self.wheel)
+        head=tk.Frame(main,bg=C['bg']); head.pack(fill='x',padx=36,pady=(25,22)); self.title=label(head,'',30,bold=True); self.title.pack(side='left'); self.head_status=label(head,'',10,muted=True); self.head_status.pack(side='right')
+        wrap=tk.Frame(main,bg=C['bg']); wrap.pack(fill='both',expand=True,padx=(28,20),pady=(0,20)); self.canvas=tk.Canvas(wrap,bg=C['bg'],highlightthickness=0,yscrollincrement=0); self.main_scroll=ttk.Scrollbar(wrap,orient='vertical',command=self.canvas.yview); self.canvas.configure(yscrollcommand=self.main_scroll.set); self.canvas.pack(side='left',fill='both',expand=True,padx=(0,9)); self.content=tk.Frame(self.canvas,bg=C['bg']); self.content_id=self.canvas.create_window(0,0,anchor='nw',window=self.content); self.canvas.bind('<Configure>',self.resize_content); self.content.bind('<Configure>',self.queue_scrollregion); self.root.bind_all('<MouseWheel>',self.wheel); self.root.bind_all('<Button-4>',self.wheel); self.root.bind_all('<Button-5>',self.wheel)
         self.toast_frame=NeonToast(main);self.toast_frame.configure(width=390); self.toast=label(self.toast_frame.body,'',10,wraplength=350);self.toast.pack(fill='x')
+    def refresh_chrome(self):
+        if not self.root.winfo_exists() or not self.root.winfo_ismapped():return
+        self.ribbon.integrated=desktop.integrated_chrome(self.root,C['side'],C['text']);self.ribbon.paint()
     def resize_content(self,e):
         if int(float(self.canvas.itemcget(self.content_id,'width')))!=e.width:
             self.canvas.itemconfigure(self.content_id,width=e.width)
@@ -460,16 +522,17 @@ class App:
         elif y+button.winfo_height()>top+height:self.scroll_pixels(self.nav_canvas,self.nav_window,round(y+button.winfo_height()-top-height))
     def resize_nav(self,e=None):
         overflow=self.fit_scroll(self.nav_canvas,self.nav_window,self.nav_scroll)
-        c=self.nav_canvas;c.delete('watermark');w,h=c.winfo_width(),c.winfo_height();box=c.bbox(self.nav_window)
-        if not overflow and box and not self.collapsed and h-box[3]>105 and w>100:
-            bottom=h;top=max(box[3]+16,h-126);ink=design.mix(C['side'],C['red'],.17);rim=design.mix(C['side'],C['red'],.26)
-            c.create_polygon(0,bottom,0,top+54,w*.24,top+24,w*.49,top+66,w*.75,top+30,w,top+54,w,bottom,fill=ink,outline='',tags='watermark')
-            cx=w*.51;cy=bottom-40;r=33
-            c.create_oval(cx-r,cy-r,cx+r,cy+r,fill=rim,outline='',tags='watermark');c.create_line(cx-r,cy,cx+r,cy,fill=C['side'],width=7,tags='watermark');c.create_oval(cx-10,cy-10,cx+10,cy+10,fill=rim,outline=C['side'],width=5,tags='watermark')
-            c.tag_lower('watermark')
+        c=self.nav_canvas;w,h=c.winfo_width(),c.winfo_height();box=c.bbox(self.nav_window)
+        space=h-box[3] if box else 0;size=(w,min(224,(max(0,space)//16)*16),C['side'],C['red']) if not overflow and not self.collapsed and space>=85 and w>100 else None
+        if getattr(c,'landscape_size',None)==size:return
+        c.landscape_size=size;c.delete('watermark')
+        if size:
+            c.landscape_image=tk.PhotoImage(master=c,data=base64.b64encode(design.landscape_png(*size)))
+            c.create_image(0,h-size[1],image=c.landscape_image,anchor='nw',tags='watermark');c.tag_lower('watermark')
+        else:c.landscape_image=None
     def refresh_navigation(self):
         if self.lobby_active():
-            if not self.lobby_group.winfo_manager():self.lobby_group.pack(fill='x',padx=6,pady=(3,8),after=self.buttons['lobby'])
+            if not self.lobby_group.winfo_manager():self.lobby_group.pack(fill='x',padx=0,pady=(2,4),after=self.buttons['lobby'])
         else:self.lobby_group.pack_forget()
     def build_waiting(self):
         b=self.section('Spiel nicht gestartet','Beide Spieler müssen verbunden sein und Pokémon Y gestartet haben. Die Daten werden erst dann angezeigt.')
@@ -517,19 +580,27 @@ class App:
             for i,a in enumerate(cards):a.grid(row=i//cols,column=i%cols,sticky='nsew',padx=5,pady=5)
         row.bind('<Configure>',layout); layout()
     def section(self,title,sub=''):
-        a,b=card(self.content,title,sub); a.pack(fill='x',pady=(0,14)); return b
+        a,b=card(self.content,title,sub); a.pack(fill='x',pady=(0,22)); return b
     def actionrow(self,parent,items):
-        f=tk.Frame(parent,bg=parent.cget('bg')); f.pack(fill='x',pady=(8,0)); buttons=[]; previous=[None]
+        f=tk.Frame(parent,bg=parent.cget('bg')); f.pack(fill='x',pady=(18,0)); buttons=[]; previous=[None]
         for t,fn,accent in items: buttons.append(Button(f,t,fn,accent=accent,icon='play' if 'starten' in t.lower() else 'shuffle' if 'seed' in t.lower() else 'copy' if 'kopieren' in t.lower() else 'logout' if 'trennen' in t.lower() or 'beenden' in t.lower() else 'plus' if 'eintragen' in t.lower() else 'check' if 'speichern' in t.lower() else None))
+        f.pack_propagate(False);f.configure(height=design.BUTTON_HEIGHT+6)
         def layout(e=None):
-            width=f.winfo_width(); wanted=[int(button.cget('width')) for button in buttons]; positions=[]; x=0; row=0; col=0
-            for i,w in enumerate(wanted):
-                if x and x+w>width: row+=1; col=0; x=0
-                positions.append((row,col)); x+=w+8; col+=1
+            width=max(1,f.winfo_width());positions=[];x=0;y=0
+            for button in buttons:
+                w=min(width,max(1,int(button.cget('width'))))
+                if x and x+w>width:x=0;y+=design.BUTTON_HEIGHT+8
+                positions.append((x,y,w));x+=w+8
+            if len(buttons)>=5 and y==0 and x-8<width:
+                extra=(width-(x-8))//len(buttons);x=0
+                positions=[(0,0,0)]*len(buttons)
+                for i,button in enumerate(buttons):
+                    w=int(button.cget('width'))+extra;positions[i]=(x,0,w);x+=w+8
             if positions==previous[0]:return
             previous[0]=positions
-            for button,(r,c) in zip(buttons,positions):button.grid(row=r,column=c,sticky='w',padx=(0,8),pady=3)
-        f.bind('<Configure>',layout); layout()
+            for button,(x,y,w) in zip(buttons,positions):button.place(x=x,y=y,width=w,height=design.BUTTON_HEIGHT)
+            f.configure(height=y+design.BUTTON_HEIGHT+4)
+        f.bind('<Configure>',layout);layout()
     def build_overview(self):
         s=self.s; team=sum(x['status']=='Team' for x in s['pairs']); deaths=sum(core.visible_pair(x,True) for x in s['pairs']); limit=6 if min(s['badges'])>=8 else 4
         label(self.content,'DEINE CHALLENGE',9,muted=True,bold=True).pack(fill='x',pady=(0,4)); label(self.content,f'Run #{s["run"]:02d}',26,bold=True).pack(fill='x',pady=(0,14))
@@ -595,7 +666,10 @@ class App:
     def load_sprite(self,species,widget,small=False):
         def apply_sprite(target,image,small):
             if not target.winfo_exists():return
-            if small:
+            if small=='large':
+                if species not in self.large_sprites:self.large_sprites[species]=image.zoom(3,3).subsample(2,2)
+                image=self.large_sprites[species]
+            elif small:
                 if species not in self.small_sprites:self.small_sprites[species]=image.subsample(2,2)
                 image=self.small_sprites[species]
             target.config(image=image,text='')
@@ -603,7 +677,7 @@ class App:
             apply_sprite(widget,self.sprite_images[species],small);return
         if time.monotonic()<self.sprite_retry.get(species,0):return
         if species in self.sprite_pending:
-            if (widget,small) not in self.sprite_pending[species]:self.sprite_pending[species].append((widget,small))
+            self.sprite_pending[species]=[(w,mode) for w,mode in self.sprite_pending[species] if w is not widget];self.sprite_pending[species].append((widget,small))
             return
         self.sprite_pending[species]=[(widget,small)]
         def done(data):
@@ -995,12 +1069,12 @@ class App:
         except OSError:logging.exception('Fenstereinstellungen')
     def toggle_sidebar(self):self.set_sidebar(not self.collapsed)
     def set_sidebar(self,collapsed,save=True):
-        self.collapsed=collapsed; self.side.configure(width=68 if collapsed else 238)
-        for b in [*self.buttons.values(),self.play_button,self.update_button]:b.compact=collapsed; b.draw()
+        self.collapsed=collapsed;self.side.configure(width=72 if collapsed else 268)
+        for b in [*self.buttons.values(),self.play_button,self.update_button]:b.compact=collapsed;b.draw()
         if collapsed:
-            self.lobby_group_label.pack_forget();self.brand_icon.pack_forget(); self.brand.pack_forget(); self.version_label.pack_forget(); self.identity.pack_forget(); self.connection.pack_forget(); self.update_status.pack_forget()
+            self.lobby_group_label.pack_forget();self.identity.pack_forget();self.connection.pack_forget();self.update_status.pack_forget()
         else:
-            self.lobby_group_label.pack(fill='x',padx=12,pady=(6,2),before=self.buttons['overview']);self.brand_icon.pack(side='left',padx=(3,6),before=self.toggle); self.brand.pack(side='left',before=self.toggle); self.version_label.pack(fill='x',padx=20,pady=(0,10),before=self.play_button); self.identity.pack(fill='x',padx=16,pady=(0,14),before=self.play_button); self.connection.pack(fill='x',pady=(0,3),before=self.update_button); self.update_status.pack(fill='x',pady=(3,5),before=self.update_button)
+            self.lobby_group_label.pack(fill='x',padx=12,pady=(4,2),before=self.buttons['overview']);self.identity.pack(side='left',fill='x',expand=True,before=self.toggle);self.connection.pack(fill='x',pady=(0,3),before=self.update_button);self.update_status.pack(fill='x',pady=(3,5),before=self.update_button)
         if save:self.persist_geometry()
     def set_theme(self,name):
         if name not in design.THEMES or self.busy or self.net_busy or getattr(self,'detect_busy',False):return

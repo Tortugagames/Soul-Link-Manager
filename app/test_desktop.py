@@ -32,6 +32,30 @@ class DesktopTests(unittest.TestCase):
         for name in design.THEMES:
             p=design.palette(name);png=design.ribbon_png(300,54,p['bg'],p['red'])
             self.assertEqual(png[:8],b'\x89PNG\r\n\x1a\n');self.assertEqual(struct.unpack('>II',png[16:24]),(300,54))
+    def test_reference_surfaces(self):
+        for name in design.THEMES:
+            p=design.palette(name)
+            for w,h in ((90,34),(300,56),(650,140)):
+                png=design.panel_png(w,h,19,p['card'],p['raised'],p['edge'],p['bg'])
+                self.assertEqual(struct.unpack('>II',png[16:24]),(w,h))
+            self.assertEqual(struct.unpack('>II',design.landscape_png(180,96,p['side'],p['red'])[16:24]),(180,96))
+    def test_transparent_pill(self):
+        import zlib
+        png=design.panel_png(95,34,17,'#321524','#412133','#ce2854',None)
+        n=struct.unpack('>I',png[33:37])[0];raw=zlib.decompress(png[41:41+n]);stride=95*4+1
+        self.assertEqual(raw[4],0);self.assertEqual(raw[stride*17+1+47*4+3],255)
+    def test_integrated_chrome_platform_fallback(self):
+        with patch.object(desktop.os,'name','posix'):
+            self.assertFalse(desktop.integrated_chrome(Mock(),'#171419','#ffffff'))
+            self.assertFalse(desktop.drag_caption(Mock()))
+    def test_integrated_chrome_preserves_native_frame_and_rolls_back(self):
+        native=0x00C00000|0x00040000|0x00080000|0x00020000|0x00010000
+        for success in (True,False):
+            u=Mock();u.GetWindowLongW.side_effect=[native,native&~0x00C00000];u.SetWindowLongW.return_value=native;u.SetWindowPos.return_value=success
+            with patch.object(desktop.os,'name','nt'),patch.object(desktop,'_chrome_handles',return_value=(u,123)),patch.object(desktop,'dark_caption'),patch.object(desktop.ctypes,'set_last_error',create=True):
+                self.assertEqual(desktop.integrated_chrome(Mock(),'#171419','#ffffff'),success)
+            self.assertEqual(u.SetWindowLongW.call_args_list[0].args,(123,-16,native&~0x00C00000))
+            if not success:self.assertEqual(u.SetWindowLongW.call_args_list[-1].args,(123,-16,native))
     def test_archive_dates(self):
         s=core.fresh(); n=core.archive(s,'Verloren'); self.assertEqual(n['history'],[]); self.assertGreaterEqual(n['start'],s['start']); self.assertEqual(n['run'],s['run']+1)
     def test_launcher_no_overwrite_custom(self):
@@ -62,7 +86,7 @@ class UpdateInterfaceTests(unittest.TestCase):
     def test_no_overlapping_checks(self):
         a=self.fake();manager.App.check_update(a);manager.App.check_update(a);a.worker.assert_called_once()
     def test_common_dimensions(self):
-        self.assertEqual(design.BUTTON_HEIGHT,54);self.assertTrue({'copy','download','user','bot','logout','menu'}.issubset(design.ICONS))
+        self.assertEqual(design.BUTTON_HEIGHT,56);self.assertTrue({'copy','download','user','bot','logout','menu'}.issubset(design.ICONS))
 
 class LaunchAndScrollTests(unittest.TestCase):
     @patch.object(manager.localdata,'PREVIEW',False)

@@ -1,3 +1,13 @@
+# Soul Link Manager 4.6.1 – Reference UI
+
+## Neu in 4.6.1
+
+- Referenzdesign mit transparenter Navigation, leuchtendem aktivem Tab, größeren Outline-Icons, Typografie und Abständen. Einheitliche 56-Pixel-Buttons, kantengeglättete Karten, Status-Pills und ein dezent beleuchtetes Pokéball-Landschaftsmotiv im freien Bereich der Seitenleiste. Die bisherigen Tab-Inhalte und Reihenfolge bleiben erhalten.
+- Neue integrierte Windows-Titelleiste: native Rahmen-, Taskleisten- und Fensterfunktionen bleiben erhalten, Schaltflächen für Minimieren, Maximieren und Schließen liegen in der Kopfzeile. Wenn Windows das Ausblenden der nativen Leiste nicht zulässt, bleibt sie als Fallback erhalten. Der echte Windows-Praxistest steht noch aus.
+- Soul-Link-/Friedhof-Karten mit größeren, responsiven Sprites, vertikaler Trennlinie und abgerundeten Statusanzeigen. Aktionsbuttons nutzen die verfügbare Breite und umbrechen bei Platzmangel.
+- Alle sechs Themes unterstützt; keine Änderungen an Randomizer-, Lobby-, Tracker-, Run- oder Update-Logik. Keine neuen Python-Abhängigkeiten.
+- Darstellung in den grafischen Tests anhand tatsächlicher Tk-Fenster geprüft. Skalierung, Schrift und native Fensterdetails können unter Windows abweichen.
+
 # Soul Link Manager 4.6.0 – Design Update
 
 ## Neu in 4.6.0
