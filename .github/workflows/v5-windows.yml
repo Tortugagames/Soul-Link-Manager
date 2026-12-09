@@ -1,9 +1,11 @@
-name: V5 Windows development tests
+name: V5 Windows and online release tests
 on:
   push:
-    branches: ['develop/v5-lobby', 'develop/v5.1-online']
+    branches: ['main', 'develop/v5-lobby', 'develop/v5.1-online']
+  workflow_dispatch:
 permissions:
   contents: read
+  checks: read
 jobs:
   tests:
     runs-on: windows-latest
@@ -28,13 +30,18 @@ jobs:
       - name: Test relay routing locally
         run: node --test relay/worker.test.mjs
   public-relay:
-    if: github.ref == 'refs/heads/develop/v5.1-online'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/v5.1-online'
     runs-on: windows-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify Cloudflare deployment for the exact production commit
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python checks/wait_cloudflare.py
       - name: Real public HTTPS lobby smoke test
         run: python checks/online_smoke.py

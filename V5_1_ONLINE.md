@@ -32,3 +32,6 @@ Every release, including UI-only changes and bug fixes, must verify Windows regr
 
 ## Public relay deployment
 Owner reports successful deployment at https://soul-link-relay.emulatoruser1337.workers.dev. This origin is the default for fresh installations, with optional local override. A separate Windows CI job exercises real HTTPS with disposable synthetic data, including encrypted join, snapshots, persistence, reconnect, and deletion. It does not open Azahar or any actual game files. The deployed service remains on the development branch until release and branch switch.
+
+## Production setup confirmed
+The owner confirmed that Cloudflare production is now connected to main with a successful build. V5.1.0 was promoted to main after 186 passing Windows tests and the successful real public HTTPS smoke test (run 48403917508). The release workflow now runs on main too: it requires the Cloudflare check for the exact production commit before the public relay smoke test. Missing/failed deployment checks fail closed. Keep all Cloudflare builds enabled, including documentation-only releases. Real two-PC Azahar testing remains manual.
