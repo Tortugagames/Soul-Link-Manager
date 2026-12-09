@@ -18,6 +18,37 @@ def rounded(canvas,x1,y1,x2,y2,r,**kw):
             theta=math.radians(start+step*90/8);points.extend((cx+r*math.cos(theta),cy+r*math.sin(theta)))
     return canvas.create_polygon(*points,**kw)
 
+def surface(canvas,x1,y1,x2,y2,r,fill,top=None,edge=None,tag=None):
+    """Subtle layered surface. Keep solid interior behind native Tk controls."""
+    tags=() if tag is None else (tag,)
+    rounded(canvas,x1,y1,x2,y2,r,fill=fill,outline='',tags=tags)
+    if top and top!=fill and x2-x1>4 and y2-y1>4:
+        h=min(28,(y2-y1)/2)
+        for k in range(8):
+            yy=y1+1+k*h/8;d=max(0,r-(yy-y1));inset=r-math.sqrt(max(0,r*r-d*d))
+            canvas.create_line(x1+inset+1,yy,x2-inset-1,yy,fill=design.mix(top,fill,k/8),width=max(1,h/8+1),tags=tags)
+    if edge:rounded(canvas,x1,y1,x2,y2,r,fill='',outline=edge,width=1,tags=tags)
+
+class Ribbon(tk.Canvas):
+    """A slim branded header with the flowing red highlight from the reference."""
+    def __init__(self,parent):
+        super().__init__(parent,height=54,bg=C['bg'],bd=0,highlightthickness=0)
+        self.bind('<Configure>',self.paint)
+        self.image=None
+    def paint(self,e=None):
+        w,h=self.winfo_width(),self.winfo_height()
+        if w<10:return
+        self.delete('all')
+        # Smooth downsampled gradient with a quiet curved light ribbon.
+        self.image=tk.PhotoImage(master=self,data=base64.b64encode(design.ribbon_png(w,h,C['bg'],C['red'])))
+        self.create_image(0,0,image=self.image,anchor='nw')
+        design.draw_icon(self,'pokeball',16,13,C['red'],28)
+        self.create_text(55,27,text='Soul Link Manager',font=F(16,'bold'),fill=C['text'],anchor='w')
+        x=55+tkfont.Font(self,font=F(16,'bold')).measure('Soul Link Manager')+16
+        rounded(self,x,13,x+86,41,14,fill=C['soft'],outline=design.mix(C['red'],C['bg'],.25))
+        self.create_text(x+43,27,text='V'+VERSION,font=F(10,'bold'),fill=C['danger'])
+        self.create_line(0,h-1,w,h-1,fill=C['edge'])
+
 class Button(tk.Canvas):
     def __init__(self,parent,text,command,*,accent=False,bg=None,nav=False,icon=None):
         self.accent=accent; self.icon=icon; self.compact=False; self.drawn=None; self.hover_amount=0.0; self.hover_job=None; self.base=C['red'] if accent else C['raised']; self.hover=C['hover'] if accent else C['edge']; self.command=command; self.label=text; self.nav=nav; self.active=False; self.enabled=True; self.inside=False; self.parentbg=bg or parent.cget('bg'); self.fg_override=None; self.textfont=tkfont.Font(parent,font=F(11,'bold')); self.label_width=self.textfont.measure(text)
@@ -58,7 +89,7 @@ class Button(tk.Canvas):
         if self.nav: fill=C['soft'] if self.active else self.blend(C['navbase'] if self.parentbg==C['side'] else self.parentbg,C['navhover'])
         if not self.enabled: fill=C['card']
         if w<4 or h<4:return
-        rounded(self,1,1,w-1,h-1,11,fill=fill,outline=C['muted'] if self.focus_get()==self else fill)
+        surface(self,1,1,w-1,h-1,12,fill,design.mix(fill,C['text'],.045),C['muted'] if self.focus_get()==self else (design.mix(fill,C['red'],.32) if self.active else fill))
         color=(self.fg_override or (C['accent_text'] if self.accent else C['text'])) if self.enabled else C['disabled']
         if self.nav and self.active:rounded(self,3,10,6,h-10,2,fill=C['red'],outline='')
         if self.icon:
@@ -70,54 +101,62 @@ class Button(tk.Canvas):
     def set_enabled(self,b): self.enabled=b; self.configure(cursor='hand2' if b else 'arrow',takefocus=b); self.draw()
 
 class SeedSpinner(tk.Canvas):
-    """Lightweight 30 fps Pokéball with eased angular velocity and curved wind trails."""
+    """Real shaded sphere, eased rotation, foreground and background orbital wind."""
     def __init__(self,parent):
-        super().__init__(parent,width=118,height=78,bg=parent.cget('bg'),bd=0,highlightthickness=0)
-        self.job=None;self.started=0.0
+        super().__init__(parent,width=164,height=128,bg=parent.cget('bg'),bd=0,highlightthickness=0)
+        self.job=None;self.started=0.0;self.frames={};self.image=None
     def start(self):
         if self.job is not None:return
         self.started=time.monotonic();self.frame()
     def stop(self):
         if self.job is not None:self.after_cancel(self.job);self.job=None
-        self.delete('all')
+        self.delete('all');self.image=None
     def destroy(self):
         self.stop();super().destroy()
     def frame(self):
         self.job=None
-        t=time.monotonic()-self.started;phase=t*math.tau/1.5
-        # The derivative is always positive, with an acceleration and deceleration each turn.
-        angle=phase-.70*math.sin(phase); x=76+2*math.sin(phase);y=39+1.6*math.cos(phase);r=24
-        speed=(1-.70*math.cos(phase))/1.70
+        t=time.monotonic()-self.started;phase=t*math.tau/2.1
+        angle=phase-.74*math.sin(phase);speed=(1-.74*math.cos(phase))/1.74
+        x=82+2.5*math.sin(phase);y=56+3*math.cos(phase)
         self.delete('all')
-        for i in range(3):
-            fade=.35+.42*speed; ink='#'+''.join(f'{round(int(C["muted"][j:j+2],16)*fade+int(C["card"][j:j+2],16)*(1-fade)):02x}' for j in (1,3,5))
-            yy=26+i*13;shift=4*math.sin(phase+i*.8);length=17+15*speed-i*3
-            self.create_line(48-length+shift,yy-3,48-length*.55+shift,yy+1,48+shift,yy,fill=ink,width=2 if i==1 else 1.5,smooth=True,capstyle='round')
-        # Rotating two-tone disc; the seam and highlight rotate together.
-        self.create_oval(x-r,y-r,x+r,y+r,fill='#f6f5f4',outline='#101114',width=2)
-        self.create_arc(x-r,y-r,x+r,y+r,start=math.degrees(angle),extent=180,fill='#ce3655',outline='',style='pieslice')
-        dx=r*math.cos(angle);dy=-r*math.sin(angle)
-        self.create_line(x-dx,y-dy,x+dx,y+dy,fill='#171719',width=4,capstyle='round')
-        self.create_oval(x-r,y-r,x+r,y+r,outline='#101114',width=2)
-        self.create_oval(x-8,y-8,x+8,y+8,fill='#f6f5f4',outline='#171719',width=3)
-        self.create_oval(x-3,y-3,x+3,y+3,fill='#dadade',outline='')
-        hx=x-10*math.cos(angle)-9*math.sin(angle);hy=y+10*math.sin(angle)-9*math.cos(angle)
-        self.create_oval(hx-3,hy-2,hx+3,hy+2,fill='#f48b9f',outline='')
+        for j in range(8,0,-1):
+            self.create_oval(x-35-j*2,111-j*.7,x+35+j*2,119+j*.7,fill=design.mix(C['card'],'#08090c',.06+(8-j)*.055),outline='')
+        def wind(front):
+            for k in range(3):
+                rx=63-4*k;ry=21+5*k;tilt=-.31+.14*k
+                start=phase*1.1+k*2.2;length=.8+1.5*speed
+                for i in range(22):
+                    a=start-length+length*i/22;b=start-length+length*(i+1)/22
+                    if (math.sin((a+b)/2)>0)!=front:continue
+                    def pos(v):
+                        u=rx*math.cos(v);q=ry*math.sin(v)
+                        return x+u*math.cos(tilt)-q*math.sin(tilt),y+u*math.sin(tilt)+q*math.cos(tilt)+(k-1)*11
+                    strength=(i+1)/22*(.28+.72*speed)
+                    ink='#f5eaf0' if k==1 else '#fa4165'
+                    self.create_line(*pos(a),*pos(b),fill=design.mix(C['card'],ink,strength*.34),width=5,capstyle='round')
+                    self.create_line(*pos(a),*pos(b),fill=design.mix(C['card'],ink,strength),width=1.8,capstyle='round')
+        wind(False)
+        idx=int((angle%math.tau)/math.tau*48)%48
+        if idx not in self.frames:self.frames[idx]=tk.PhotoImage(master=self,data=base64.b64encode(design.ball_png(idx)))
+        self.image=self.frames[idx];self.create_image(x,y,image=self.image)
+        wind(True)
         self.job=self.after(33,self.frame)
 
 
 class Card(tk.Canvas):
-    def __init__(self,parent):
-        super().__init__(parent,bg=parent.cget('bg'),bd=0,highlightthickness=0,height=60,width=120)
-        self.body=tk.Frame(self,bg=C['card']); self.win=self.create_window(design.CARD_PADDING,design.CARD_PADDING,anchor='nw',window=self.body); self.shape=None; self.last_size=None; self.height_job=None
+    def __init__(self,parent,*,fill=None,padding=None,radius=None,minheight=0):
+        super().__init__(parent,bg=parent.cget('bg'),bd=0,highlightthickness=0,height=max(60,minheight),width=120)
+        self.fill=fill or C['card'];self.padding=design.CARD_PADDING if padding is None else padding;self.radius=radius or design.CARD_RADIUS;self.minheight=minheight;self.selected=False
+        self.body=tk.Frame(self,bg=self.fill); self.win=self.create_window(self.padding,self.padding,anchor='nw',window=self.body); self.last_size=None; self.height_job=None
         self.bind('<Configure>',self.layout); self.body.bind('<Configure>',self.queue_height)
     def queue_height(self,e=None):
         if self.height_job is None:self.height_job=self.after_idle(self.resize_height)
     def resize_height(self):
         self.height_job=None
         if not self.winfo_exists(): return
-        h=self.body.winfo_reqheight()+2*design.CARD_PADDING
+        h=max(self.minheight,self.body.winfo_reqheight()+2*self.padding)
         if int(self.cget('height'))!=h: self.configure(height=h)
+        self.coords(self.win,self.padding,max(self.padding,(self.winfo_height()-self.body.winfo_reqheight())/2))
     def destroy(self):
         if self.height_job is not None:
             try:self.after_cancel(self.height_job)
@@ -127,9 +166,10 @@ class Card(tk.Canvas):
         w,h=self.winfo_width(),self.winfo_height()
         if (w,h)==self.last_size:return
         self.last_size=(w,h)
-        if int(float(self.itemcget(self.win,'width')))!=max(1,w-2*design.CARD_PADDING):self.itemconfigure(self.win,width=max(1,w-2*design.CARD_PADDING))
-        if self.shape: self.delete(self.shape)
-        self.shape=rounded(self,1,1,w-1,h-1,design.CARD_RADIUS,fill=C['card'],outline=C['edge']); self.tag_lower(self.shape); self.queue_height()
+        if int(float(self.itemcget(self.win,'width')))!=max(1,w-2*self.padding):self.itemconfigure(self.win,width=max(1,w-2*self.padding))
+        self.delete('surface');surface(self,1,1,w-1,h-1,self.radius,self.fill,design.mix(self.fill,C['text'],.045),C['red'] if self.selected else C['edge'],'surface');self.tag_lower('surface');self.coords(self.win,self.padding,max(self.padding,(h-self.body.winfo_reqheight())/2));self.queue_height()
+    def set_selected(self,selected):
+        if self.selected!=selected:self.selected=selected;self.last_size=None;self.layout()
 
 
 def outline_point(w,h,r,f):
@@ -190,8 +230,14 @@ def entry(parent,var):
 
 def card(parent,title='',subtitle=''):
     a=Card(parent); b=a.body
-    if title: label(b,title,13,bold=True).pack(fill='x',pady=(0,5))
-    if subtitle: label(b,subtitle,10,muted=True,wraplength=620).pack(fill='x',pady=(0,12))
+    if title:
+        head=tk.Frame(b,bg=C['card']);head.pack(fill='x',pady=(0,14))
+        tile=tk.Canvas(head,width=46,height=46,bg=C['card'],highlightthickness=0,bd=0);tile.pack(side='left',padx=(0,14))
+        rounded(tile,1,1,45,45,11,fill=C['soft'],outline='');design.draw_icon(tile,design.section_icon(title),10,10,C['danger'],26)
+        words=tk.Frame(head,bg=C['card']);words.pack(side='left',fill='x',expand=True)
+        label(words,title,17,bold=True).pack(fill='x')
+        if subtitle:label(words,subtitle,10,muted=True,wraplength=850).pack(fill='x',pady=(4,0))
+    elif subtitle:label(b,subtitle,10,muted=True,wraplength=850).pack(fill='x',pady=(0,12))
     return a,b
 
 def duration(sec):
@@ -233,9 +279,9 @@ class PairList(tk.Frame):
     """Two independent sprite cells per row; retain selection and unchanged widgets."""
     def __init__(self,parent,app,grave=False):
         super().__init__(parent,bg=C['card']);self.app=app;self.grave=grave;self.rows={};self.selected=None;self.token=None
-        self.header=tk.Frame(self,bg=C['raised']);self.header.pack(fill='x');self.headers=[]
+        self.header_shell=Card(self,fill=C['raised'],padding=10,radius=13,minheight=48);self.header_shell.pack(fill='x',pady=(0,4));self.header=self.header_shell.body;self.headers=[]
         for i,title in enumerate(('Gebiet','','','Status')):
-            cell=label(self.header,title,9,bold=True);cell.grid(row=0,column=i,sticky='ew',padx=6,pady=8);self.headers.append(cell)
+            cell=label(self.header,title,11,bold=True);cell.grid(row=0,column=i,sticky='ew',padx=10,pady=3);self.headers.append(cell)
         self.columns(self.header)
         self.empty=label(self,'Noch keine verstorbenen Paare.' if grave else 'Noch keine vollständigen Soul Links.',10,muted=True)
     @staticmethod
@@ -246,7 +292,7 @@ class PairList(tk.Frame):
         old=self.selected;self.selected=i
         for key in (old,i):
             if key in self.rows:
-                row=self.rows[key][0];row.configure(highlightbackground=C['red'] if key==i else C['edge'])
+                row=self.rows[key][0];row.set_selected(key==i)
     def sync(self,s):
         if self.token!=s['run_token']:
             self.selected=None;self.token=s['run_token']
@@ -267,24 +313,25 @@ class PairList(tk.Frame):
             signature=(pair['area'],tuple(pair['mons']),pair['status'],cause,species)
             existing=self.rows.get(i)
             if existing and existing[1]==signature:
-                existing[0].configure(highlightbackground=C['red'] if self.selected==i else C['edge'])
+                existing[0].set_selected(self.selected==i)
                 for j,widget in enumerate(existing[2]):
-                    if species[j] and not widget.cget('image'):self.app.load_sprite(species[j],widget,small=True)
+                    if species[j] and not widget.cget('image'):self.app.load_sprite(species[j],widget)
                 continue
-            frame=tk.Frame(self,bg=C['card'],highlightthickness=1,highlightbackground=C['red'] if self.selected==i else C['edge']);self.columns(frame)
+            frame=Card(self,fill=C['row'],padding=10,radius=16,minheight=104);frame.selected=self.selected==i;body=frame.body;self.columns(body)
             if existing:frame.pack(fill='x',pady=3,before=existing[0]);existing[0].destroy()
             else:
                 later=next((self.rows[k][0] for k in sorted(self.rows) if k>i),None)
                 frame.pack(fill='x',pady=3,**({'before':later} if later else {}))
-            label(frame,pair['area'],10,bold=True,wraplength=115).grid(row=0,column=0,sticky='ew',padx=6,pady=8)
+            label(body,pair['area'],12,bold=True,wraplength=140).grid(row=0,column=0,sticky='ew',padx=10,pady=6)
             sprites=[]
             for j in range(2):
-                cell=tk.Frame(frame,bg=C['card']);cell.grid(row=0,column=j+1,sticky='ew',padx=4,pady=5)
+                cell=tk.Frame(body,bg=C['row']);cell.grid(row=0,column=j+1,sticky='ew',padx=6,pady=3)
                 sprite=label(cell,'◉' if pair['mons'][j] else '–',13,muted=True);sprite.pack(side='left',padx=(0,4));sprites.append(sprite)
-                if species[j]:self.app.load_sprite(species[j],sprite,small=True)
-                label(cell,pair['mons'][j] or 'Offen',10,wraplength=120).pack(side='left',fill='x',expand=True)
-            cell=tk.Frame(frame,bg=C['card']);cell.grid(row=0,column=3,sticky='ew',padx=6,pady=5)
-            status=label(cell,pair['status'],10,bold=True);status.config(fg=C['danger'] if pair['status'] in ('Tot','Verloren') else C['green'] if pair['status']=='Team' else C['muted']);status.pack(fill='x')
+                if species[j]:self.app.load_sprite(species[j],sprite)
+                label(cell,pair['mons'][j] or 'Offen',11,wraplength=135).pack(side='left',fill='x',expand=True)
+            cell=tk.Frame(body,bg=C['row']);cell.grid(row=0,column=3,sticky='ew',padx=6,pady=5)
+            color=C['danger'] if pair['status'] in ('Tot','Verloren') else C['green'] if pair['status']=='Team' else C['muted']
+            status=tk.Canvas(cell,height=32,width=96,bg=C['row'],bd=0,highlightthickness=0);status.pack(anchor='w');rounded(status,1,1,95,31,15,fill=design.mix(C['row'],color,.09),outline=color);status.create_text(48,16,text=pair['status'],font=F(10,'bold'),fill=color)
             if cause:label(cell,cause,8,muted=True,wraplength=95).pack(fill='x')
             def bind(w):
                 w.bind('<Button-1>',lambda e,n=i:self.select(n));w.configure(cursor='hand2')
@@ -317,8 +364,9 @@ class App:
         style.configure('TCombobox',bordercolor=C['edge'],lightcolor=C['edge'],darkcolor=C['edge'],selectbackground=C['raised'],selectforeground=C['text']); style.configure('Vertical.TScrollbar',width=9,relief='flat',lightcolor=C['bg'],darkcolor=C['bg'],bordercolor=C['bg']); style.layout('Vertical.TScrollbar',[('Vertical.Scrollbar.trough',{'sticky':'ns','children':[('Vertical.Scrollbar.thumb',{'expand':'1','sticky':'nswe'})]})]); style.map('Vertical.TScrollbar',background=[('active',C['muted'])]); style.configure('Horizontal.TScrollbar',lightcolor=C['bg'],darkcolor=C['bg'],bordercolor=C['bg'])
 
     def shell(self):
+        self.ribbon=Ribbon(self.root);self.ribbon.pack(side='top',fill='x')
         side=tk.Frame(self.root,bg=C['side'],width=238); side.pack(side='left',fill='y'); side.pack_propagate(False); self.side=side
-        brand=tk.Frame(side,bg=C['side']); brand.pack(fill='x',padx=12,pady=(14,8)); raw=base64.b64decode(desktop.ICON_DATA); _,_,_,_,_,_,length,offset=struct.unpack_from('<BBBBHHII',raw,6+16); self.brand_image=tk.PhotoImage(data=base64.b64encode(raw[offset:offset+length])); self.brand_icon=tk.Label(brand,image=self.brand_image,bg=C['side'],bd=0); self.brand_icon.pack(side='left',padx=(3,6)); self.brand=label(brand,'Soul Link',15,bold=True); self.brand.pack(side='left'); self.toggle=Button(brand,'',self.toggle_sidebar,nav=True,icon='menu'); self.toggle.configure(width=38,height=38); self.toggle.compact=True; self.toggle.pack(side='right')
+        brand=tk.Frame(side,bg=C['side']); brand.pack(fill='x',padx=12,pady=(14,8)); raw=base64.b64decode(desktop.ICON_DATA); _,_,_,_,_,_,length,offset=struct.unpack_from('<BBBBHHII',raw,6+16); self.brand_image=tk.PhotoImage(data=base64.b64encode(raw[offset:offset+length])); self.brand_icon=tk.Label(brand,image=self.brand_image,bg=C['side'],bd=0); self.brand_icon.pack(side='left',padx=(3,6)); self.brand=label(brand,'Navigation',12,bold=True); self.brand.pack(side='left'); self.toggle=Button(brand,'',self.toggle_sidebar,nav=True,icon='menu'); self.toggle.configure(width=38,height=38); self.toggle.compact=True; self.toggle.pack(side='right')
         self.version_label=label(side,'POKÉMON Y  /  V'+VERSION,9,muted=True); self.version_label.pack(fill='x',padx=20,pady=(0,10))
         self.identity=label(side,self.local_name,11,bold=True,wraplength=205); self.identity.pack(fill='x',padx=16,pady=(0,8))
         self.play_button=Button(side,'Spiel starten',self.quick_launch,accent=True,icon='play');self.play_button.base='#ce3655';self.play_button.hover='#df526e';self.play_button.pack(fill='x',padx=12,pady=(0,8))
@@ -342,7 +390,7 @@ class App:
         for k in ('overview','pairs','live','stats','grave'):nav_button(self.lobby_group,k)
         self.refresh_navigation();self.set_sidebar(self.collapsed,save=False)
         main=tk.Frame(self.root,bg=C['bg']); main.pack(side='left',fill='both',expand=True)
-        head=tk.Frame(main,bg=C['bg']); head.pack(fill='x',padx=28,pady=(20,15)); self.title=label(head,'',23,bold=True); self.title.pack(side='left'); self.head_status=label(head,'',10,muted=True); self.head_status.pack(side='right')
+        head=tk.Frame(main,bg=C['bg']); head.pack(fill='x',padx=28,pady=(20,15)); self.title=label(head,'',26,bold=True); self.title.pack(side='left'); self.head_status=label(head,'',10,muted=True); self.head_status.pack(side='right')
         wrap=tk.Frame(main,bg=C['bg']); wrap.pack(fill='both',expand=True,padx=(24,12),pady=(0,16)); self.canvas=tk.Canvas(wrap,bg=C['bg'],highlightthickness=0,yscrollincrement=0); self.main_scroll=ttk.Scrollbar(wrap,orient='vertical',command=self.canvas.yview); self.canvas.configure(yscrollcommand=self.main_scroll.set); self.canvas.pack(side='left',fill='both',expand=True,padx=(0,9)); self.content=tk.Frame(self.canvas,bg=C['bg']); self.content_id=self.canvas.create_window(0,0,anchor='nw',window=self.content); self.canvas.bind('<Configure>',self.resize_content); self.content.bind('<Configure>',self.queue_scrollregion); self.root.bind_all('<MouseWheel>',self.wheel); self.root.bind_all('<Button-4>',self.wheel); self.root.bind_all('<Button-5>',self.wheel)
         self.toast_frame=NeonToast(main);self.toast_frame.configure(width=390); self.toast=label(self.toast_frame.body,'',10,wraplength=350);self.toast.pack(fill='x')
     def resize_content(self,e):
@@ -411,7 +459,14 @@ class App:
         if y<top:self.scroll_pixels(self.nav_canvas,self.nav_window,round(y-top))
         elif y+button.winfo_height()>top+height:self.scroll_pixels(self.nav_canvas,self.nav_window,round(y+button.winfo_height()-top-height))
     def resize_nav(self,e=None):
-        self.fit_scroll(self.nav_canvas,self.nav_window,self.nav_scroll)
+        overflow=self.fit_scroll(self.nav_canvas,self.nav_window,self.nav_scroll)
+        c=self.nav_canvas;c.delete('watermark');w,h=c.winfo_width(),c.winfo_height();box=c.bbox(self.nav_window)
+        if not overflow and box and not self.collapsed and h-box[3]>105 and w>100:
+            bottom=h;top=max(box[3]+16,h-126);ink=design.mix(C['side'],C['red'],.17);rim=design.mix(C['side'],C['red'],.26)
+            c.create_polygon(0,bottom,0,top+54,w*.24,top+24,w*.49,top+66,w*.75,top+30,w,top+54,w,bottom,fill=ink,outline='',tags='watermark')
+            cx=w*.51;cy=bottom-40;r=33
+            c.create_oval(cx-r,cy-r,cx+r,cy+r,fill=rim,outline='',tags='watermark');c.create_line(cx-r,cy,cx+r,cy,fill=C['side'],width=7,tags='watermark');c.create_oval(cx-10,cy-10,cx+10,cy+10,fill=rim,outline=C['side'],width=5,tags='watermark')
+            c.tag_lower('watermark')
     def refresh_navigation(self):
         if self.lobby_active():
             if not self.lobby_group.winfo_manager():self.lobby_group.pack(fill='x',padx=6,pady=(3,8),after=self.buttons['lobby'])
@@ -500,17 +555,22 @@ class App:
         self.metrics([('Versuche',str(s['run']),'Insgesamt',None),('Fangpaare',str(sum(all(x['mons']) and x['status']!='Verloren' for x in s['pairs'])),'Aktueller Run',None),('Verlorene Paare',str(len(dead)),'Aktueller Run',C['danger'])])
         b=self.section('Aktueller Run','Vergangene Runs werden nicht gespeichert.')
         for i in range(2):
-            info=s['live'][i] or {}; played=info.get('playtime'); row=tk.Frame(b,bg=C['card']);row.pack(fill='x',pady=8)
-            label(row,s['players'][i],12,bold=True).pack(side='left'); label(row,f'{counts[i]} Tode · '+(duration(played)+' Spielzeit (gespeichert)' if played is not None else 'Keine Spielzeit verfügbar'),10,muted=True).pack(side='right')
-            bar=tk.Canvas(b,bg=C['card'],height=12,highlightthickness=0);bar.pack(fill='x');bar.bind('<Configure>',lambda e,n=s['badges'][i]:self.progress_segments(e.widget,n))
-        b=self.section('Todesfälle pro Spieler')
-        chart=tk.Canvas(b,bg=C['card'],height=100,highlightthickness=0);chart.pack(fill='x')
-        def draw(e=None):
-            chart.delete('all');w=chart.winfo_width();maxn=max(1,*counts)
-            for i,n in enumerate(counts):
-                y=15+i*44;chart.create_text(4,y,text=s['players'][i]+f'  ·  {n}',anchor='w',fill=C['text'],font=F(10));rounded(chart,4,y+12,w-4,y+24,6,fill=C['edge'],outline='');
-                if n:rounded(chart,4,y+12,4+(w-8)*n/maxn,y+24,6,fill=C['red'] if i==0 else C['secondary_plot'],outline='')
-        chart.bind('<Configure>',draw)
+            info=s['live'][i] or {}; played=info.get('playtime');n=counts[i]
+            panel=Card(b,fill=C['row'],padding=13,radius=14,minheight=86);panel.pack(fill='x',pady=4);row=panel.body
+            top=tk.Frame(row,bg=C['row']);top.pack(fill='x');label(top,s['players'][i],13,bold=True).pack(side='left');label(top,duration(played)+' Spielzeit (gespeichert)' if played is not None else 'Keine Spielzeit verfügbar',10,muted=True,wraplength=220).pack(side='right')
+            line=tk.Frame(row,bg=C['row']);line.pack(fill='x',pady=(7,0));label(line,f'{n} '+('Tod' if n==1 else 'Tode'),12,bold=True).pack(side='right')
+            marks=tk.Canvas(line,height=28,bg=C['row'],highlightthickness=0,bd=0);marks.pack(side='left',fill='x',expand=True,padx=(0,14));marks.bind('<Configure>',lambda e,n=n:self.draw_tally(e.widget,n))
+    @staticmethod
+    def draw_tally(c,n):
+        c.delete('all');w=c.winfo_width();groups,rest,compressed=design.tally_layout(n,w);x=5;ink=C['danger']
+        if not n:c.create_text(x,14,text='Keine Todesfälle',anchor='w',font=F(10),fill=C['muted']);return
+        for k in range(groups+(1 if rest else 0)):
+            count=5 if k<groups else rest
+            for j in range(min(count,4)):c.create_line(x+j*6,5,x+j*6-1,23,fill=ink,width=2.2,capstyle='round')
+            if count==5:c.create_line(x-3,21,x+22,7,fill=ink,width=2.2,capstyle='round')
+            x+=34
+            if k==0 and compressed:
+                c.create_text(x,14,text='× '+str(compressed),font=F(11,'bold'),fill=C['text'],anchor='w');x+=max(35,12+len(str(compressed))*9)
 
     def build_live(self):
         b=self.section('Spielverbindung','Automatisch · ausschließlich eigene Pokémon und sichtbare Spieldaten.')

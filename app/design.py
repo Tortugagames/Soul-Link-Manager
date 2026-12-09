@@ -2,7 +2,7 @@
 import math, struct, zlib, base64, tkinter as tk
 from functools import lru_cache
 THEMES={
- 'Crimson': ('#171719','#111215','#252527','#2c2d32','#38383b','#f2eff0','#a6a4aa','#ce3655','#df526e','#39252e','#8fd0a9','#dfba88'),
+ 'Crimson': ('#171719','#141317','#212124','#28282d','#3a383e','#f5f2f5','#aaa7af','#d13a5a','#e05472','#40242f','#82e7aa','#dfba88'),
  'Amethyst': ('#18151e','#131019','#26212f','#30283d','#41364f','#f3eef8','#b4a9c2','#7952ac','#946ac9','#37294c','#8ed0ac','#dfba88'),
  'Midnight': ('#111923','#0e141d','#222d3b','#293749','#394b60','#edf3fb','#a5b5c9','#476fa5','#5f89bd','#243c56','#90cfb2','#dfba88'),
  'Forest': ('#141b17','#101612','#242e28','#2e3b32','#3b5142','#edf4ed','#a5b7aa','#427b59','#518f69','#2d4435','#9cd8ac','#dfba88'),
@@ -14,14 +14,15 @@ KEYS=('bg','side','card','raised','edge','text','muted','red','hover','soft','gr
 def palette(name):
     p=dict(zip(KEYS,THEMES.get(name,THEMES['Crimson'])))
     p['accent_text']='#ffffff'; p['navbase']=p['raised']; p['navgroup']=p['card']; p['disabled']='#777780' if name=='Crimson' else '#81766f' if name=='Ivory' else p['muted']; p['danger']='#a52e48' if name=='Ivory' else '#eb8091'; p['navhover']=p['raised']; p['secondary_plot']='#79849b' if name!='Ivory' else '#667b95'
+    p['row']=mix(p['card'],p['bg'],.35) if 'mix' in globals() else p['card']
     return p
 
 NAV=[('overview','Übersicht','dashboard'),('pairs','Soul Links','link'),('live','Live-Tracker','activity'),('stats','Statistiken','chart'),('grave','Friedhof','skull'),('randomizer','Randomizer','shuffle'),('lobby','Lobby','users'),('settings','Einstellungen','settings')]
 
 # Shared dimensions and semantic icon strokes (24-unit viewbox).
 BUTTON_HEIGHT=54
-CARD_PADDING=18
-CARD_RADIUS=16
+CARD_PADDING=20
+CARD_RADIUS=19
 ICONS={
  'activity': [('line',[(2,12),(6,12),(9,5),(14,19),(17,12),(22,12)])],
  'dashboard': [('rect',(3,3,10,10)),('rect',(14,3,21,10)),('rect',(3,14,10,21)),('rect',(14,14,21,21))],
@@ -108,3 +109,65 @@ def draw_icon(canvas,name,x,y,color,size=20):
         if key not in cache:cache[key]=tk.PhotoImage(master=root,data=base64.b64encode(icon_png(*key)))
         canvas.create_image(round(x),round(y),anchor='nw',image=cache[key])
     except (tk.TclError,AttributeError):_vector_icon(canvas,name,x,y,color,size)
+
+# Shared visual primitives for the 4.6 atmospheric design.
+def mix(a,b,t):
+    t=max(0,min(1,t));return '#'+''.join(f'{round(int(a[i:i+2],16)*(1-t)+int(b[i:i+2],16)*t):02x}' for i in (1,3,5))
+
+def section_icon(title):
+    title=title.casefold()
+    for terms,icon in [(('soul link','zuordnung'),'link'),(('friedhof','todes'),'skull'),(('run','fortschritt','spielverbindung'),'activity'),(('seed','randomizer','superbonbon','schnellstart'),'shuffle'),(('lobby','verbindung'),'users'),(('design','einstellung','pfad','windows'),'settings'),(('bot','simulator','test'),'bot')]:
+        if any(t in title for t in terms):return icon
+    return 'dashboard'
+
+def tally_layout(n,width):
+    """Return drawn complete groups, remainder, multiplier (0 means literal groups)."""
+    n=max(0,int(n));g,r=divmod(n,5)
+    if (g+bool(r))*34+8<=max(0,width):return g,r,0
+    return (1 if g else 0),r,g if g>1 else 0
+
+def _png_rgba(w,h,rows):
+    def chunk(t,data):return struct.pack('>I',len(data))+t+data+struct.pack('>I',zlib.crc32(t+data)&0xffffffff)
+    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(rows,6))+chunk(b'IEND',b'')
+
+@lru_cache(maxsize=8)
+def ribbon_png(w,h,bg,accent):
+    a=tuple(bytes.fromhex(bg[1:]));b=tuple(bytes.fromhex(accent[1:]));rows=bytearray()
+    for iy in range(h):
+        rows.append(0);v=iy/max(1,h-1)
+        for ix in range(w):
+            u=ix/max(1,w-1)
+            curve=.83-.92/(1+math.exp(-13*(u-.69)))+.07*math.sin(u*math.pi*2)
+            band=math.exp(-((v-curve)/.15)**2)*(.16+.27*math.sin(math.pi*u)**2)
+            glow=.10*math.exp(-((u-.59)/.32)**2)*math.exp(-((v-curve)/.5)**2)
+            strength=band+glow
+            rows.extend([round(x+(y-x)*strength) for x,y in zip(a,b)]+[255])
+    return _png_rgba(w,h,rows)
+
+@lru_cache(maxsize=48)
+def ball_png(frame):
+    """Orthographic shaded 3-D ball with a rotating seam/button and fixed studio light."""
+    size=92;radius=43.;theta=math.tau*(frame%48)/48;ct,st=math.cos(theta),math.sin(theta)
+    # Rotating surface coordinates, tilted axle. The front button moves around the sphere.
+    tilt=.23;axis=(math.sin(tilt),math.cos(tilt),0.);right=(math.cos(tilt),-math.sin(tilt),0.)
+    button=(right[0]*st,right[1]*st,ct);rows=bytearray()
+    for j in range(size):
+        rows.append(0)
+        for i in range(size):
+            x=(i+.5-size/2)/radius;y=(size/2-j-.5)/radius;r2=x*x+y*y
+            if r2>1.025:rows.extend((0,0,0,0));continue
+            z=math.sqrt(max(0,1-r2));v=x*axis[0]+y*axis[1];dot=x*button[0]+y*button[1]+z*button[2]
+            if dot>.925 and abs(v)<.40:
+                color=(220,221,228) if dot>.974 else (143,146,157) if dot>.951 else (22,23,29)
+            elif abs(v)<.115:color=(22,23,29)
+            elif v>0:color=(207,24,49)
+            else:color=(229,232,241)
+            light=max(0,-.36*x+.62*y+.70*z);shadow=.24+.76*light
+            spec=max(0,-.35*x+.44*y+.827*z)**26
+            rim=max(0,1-z)**3*.13
+            rr=[min(255,max(0,round(c*shadow+spec*100+rim*43))) for c in color]
+            alpha=round(255*min(1,max(0,(1.025-r2)*radius/2)))
+            rows.extend(rr+[alpha])
+    return _png_rgba(size,size,rows)
+
+ICONS['pokeball']=[('oval',(2,2,22,22)),('line',[(2,12),(8,12)]),('line',[(16,12),(22,12)]),('oval',(8,8,16,16))]

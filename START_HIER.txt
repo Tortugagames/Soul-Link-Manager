@@ -1,3 +1,13 @@
+# Soul Link Manager 4.6.0 – Design Update
+
+## Neu in 4.6.0
+
+- Einheitliche dunkle, leicht abgestufte und abgerundete Oberflächen, fließender Akzent in der neuen Kopfzeile, Versionsanzeige, größere Überschriften mit Outline-Icon-Kacheln. Alle sechs Themes bleiben erhalten; Navigation, Tabs, Funktionen und bestehende Update-/Lobby-/Seed-Logik bleiben unverändert.
+- Soul Links und Friedhof verwenden dieselben höheren, abgerundeten Karten mit größeren Pokémon-Sprites und farblich umrandeten Statusanzeigen. Auswahl und Korrekturfunktionen bleiben erhalten.
+- Statistik: Todesfälle werden als Strichliste in Fünfergruppen samt exakter Anzahl angezeigt; bei Platzmangel wird die Zahl der Fünfergruppen zusammengefasst. Kein festes Maximum. Die Todesursache eines bereits verlorenen Paars wird nicht erneut einem anderen Spieler zugerechnet. Ordenfortschritt bleibt in der Übersicht.
+- Neuer räumlich schattierter Pokéball mit variabler Drehgeschwindigkeit, Schatten und dynamischen Windspuren, ohne zusätzliche Bibliotheken. Animation läuft nur während der Seed-Erstellung im Randomizer-Tab.
+- Die UI wurde anhand der Designvorlage umgesetzt, nicht als statisches Bild eingebunden. Schrift, native Fensterelemente und Größen können je nach Betriebssystem/Skalierung abweichen. Windows-Praxistest weiterhin offen.
+
 # Soul Link Manager 4.5.7 – Update-Integrität
 
 ## Neu in 4.5.7

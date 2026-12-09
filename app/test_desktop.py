@@ -19,6 +19,19 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(len(design.THEMES),6)
         for name in design.THEMES:
             p=design.palette(name); self.assertTrue(set(design.KEYS).issubset(p)); self.assertTrue(all(v.startswith('#') and len(v)==7 for v in p.values()))
+    def test_tally_counts_no_cap(self):
+        for n in (0,1,4,5,6,9,10,37,500,100000):
+            for width in (160,350,1200):
+                g,r,m=design.tally_layout(n,width)
+                self.assertEqual((m if m else g)*5+r,n)
+                self.assertLess(r,5)
+    def test_shaded_ball_frames(self):
+        a=design.ball_png(0);b=design.ball_png(12)
+        self.assertEqual(a[:8],b'\x89PNG\r\n\x1a\n');self.assertNotEqual(a,b);self.assertEqual(a,design.ball_png(48))
+    def test_reference_theme_ribbon(self):
+        for name in design.THEMES:
+            p=design.palette(name);png=design.ribbon_png(300,54,p['bg'],p['red'])
+            self.assertEqual(png[:8],b'\x89PNG\r\n\x1a\n');self.assertEqual(struct.unpack('>II',png[16:24]),(300,54))
     def test_archive_dates(self):
         s=core.fresh(); n=core.archive(s,'Verloren'); self.assertEqual(n['history'],[]); self.assertGreaterEqual(n['start'],s['start']); self.assertEqual(n['run'],s['run']+1)
     def test_launcher_no_overwrite_custom(self):
