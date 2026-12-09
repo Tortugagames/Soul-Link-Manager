@@ -297,7 +297,8 @@ def commit_seed_job(state, job):
     if job["phase"] != "commit" or not all(job["installed"]) or job["base_token"] != state["run_token"]:
         raise ValueError("Seed-Auftrag noch nicht abgeschlossen oder veraltet.")
     import core
-    result = core.fresh(state["run"] + 1)
+    initial = state["run"] == 1 and not any(state["seeded"]) and not state["pairs"] and not any(state["badges"])
+    result = core.fresh(state["run"] if initial else state["run"] + 1)
     result["players"] = list(state["players"])
     result["connected"] = list(state["connected"])
     result["seeded"] = [True, True]

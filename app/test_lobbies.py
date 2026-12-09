@@ -123,3 +123,11 @@ class SharedSeedTests(unittest.TestCase):
         self.assertEqual(new["seeded"], [True, True])
         with self.assertRaises(ValueError):
             commit_seed_job(new, job)
+
+    def test_first_seed_remains_run_one(self):
+        state = core.fresh()
+        state["connected"] = [True, True]
+        job = start_seed_job(state)
+        for p in (0, 1): job = seed_report(job, p, "prepared")
+        for p in (0, 1): job = seed_report(job, p, "installed")
+        self.assertEqual(commit_seed_job(state, job)["run"], 1)

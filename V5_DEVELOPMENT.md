@@ -13,6 +13,7 @@ This branch is not an installable V5 release yet.
 - V5 HTTP service and client: authenticated fixed membership, local host storage, guest cache, timeout, reconnect/session epoch, live readiness, idempotent shared-seed acknowledgments and active deletion notice. Loopback integration tests; not connected to Tk yet.
 - Local seed transaction module: isolated generation, same-volume backups, persistent recovery journal, rollback and commit cleanup. Tested with synthetic ROM/save files; not wired into the live UI.
 - Local game profile module: unique ROM output per lobby, journaled same-volume parking/restore of the Y save archive, explicit existing-seed copy, run-token-bound ROM checks. Synthetic filesystem tests; no real emulator verification yet.
+- Seed participant coordinator links local transaction and distributed job phases; end-to-end two-PC synthetic tests for success, failure and restart rollback. First shared seed stays Run 1.
 
 ## Integration checklist (not yet implemented)
 - Wire V5 HTTP service into the manager and implement host-address edit; deletion notification when a host deletes while offline still needs a discovery/revocation mechanism.
@@ -20,7 +21,7 @@ This branch is not an installable V5 release yet.
 - Host autosave + guest cache on accepted state; handle corrupt/missing files visibly; never overwrite existing tracker on startup.
 - Wire local game profiles into the UI/launch/reader/seed controller; verify safe switching with a real Azahar installation. Block start/reset if paths do not belong to selected lobby. Do not copy personal ROMs into GitHub.
 - New-session fresh snapshots from both peers before tabs unlock; respect save-based box freshness, preserve manual assignments and graveyard, correct badges from valid samples; KO only from valid observed transitions.
-- Wire joint seed job to local transaction module: both closed and both available; local preflight; explicit acknowledgments; crash/reconnect reconciliation; no automatic emulator start until both committed.
+- Wire the tested seed participant into Tk workers/poll, local preflight and acknowledgments; no automatic emulator start until both committed. Test real Randomizer and Azahar.
 - Bot lifecycle: persistent isolated test lobby, reconnect, failure and recovery, shared run, deletion, no real game data touched.
 - Updater allowlist/manifest includes new production modules; V5 version bump only for final candidate.
 - Windows full suite, UI/manual acceptance, two-peer protocol and restart tests, real ROM/saves test. No release on unverified data-loss path.
