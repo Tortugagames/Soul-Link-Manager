@@ -1,3 +1,14 @@
+# Soul Link Manager 4.5.7 – Update-Integrität
+
+## Neu in 4.5.7
+
+- Die Versionsprüfung erfolgt weiterhin alle zehn Sekunden; eine zusätzliche, auf drei Minuten begrenzte GitHub-API-Prüfung erkennt veraltete Raw-Manifeste.
+- Bei der Installation wird ein einzelner unveränderlicher Commit aufgelöst. Manifest und sämtliche Programmdateien stammen aus diesem Commit, nicht aus beweglichen Main-Branch-URLs.
+- Bei einer Prüfsummenabweichung des Raw-Downloads wird die entsprechende Datei über die GitHub Contents API desselben Commits geladen. Auch dieser Download muss exakt zur SHA-256-Prüfsumme passen.
+- Bei endgültiger Abweichung werden Commit, erwartete und empfangene Prüfsumme im manager.log protokolliert. Der bestehende Programmstand bleibt unverändert.
+- Die API ist öffentlich und benötigt keinen API-Key; die zusätzliche Prüfung ist zur Schonung des GitHub-Ratenlimits begrenzt. Ein echter Windows-/Netzwerktest steht noch aus.
+- Einmalige Offline-Reparatur: Bei älteren Updatern den Manager schließen und ausschließlich die Dateien des mitgelieferten app-Ordners in den vorhandenen app-Ordner kopieren. Keine Neuinstallation, keine Änderungen an ROM, Spielstand oder lokalen Einstellungen.
+
 # Soul Link Manager 4.5.6 – Echter Seed-Wechsel in der Testlobby
 
 ## Neu in 4.5.6

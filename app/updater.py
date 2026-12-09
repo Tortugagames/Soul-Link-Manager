@@ -1,13 +1,16 @@
 """Public GitHub version manifest. Download and verify code only, then restart.
 No configs, saves, ROMs, cheats or statistics are included in the update.
 """
-import hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.request
+import base64, hashlib, json, logging, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.request, urllib.parse
 from pathlib import Path
 from version import VERSION, REPOSITORY, BRANCH
 ROOT=Path(__file__).resolve().parent.parent
 REQUIRED={'manager.py','core.py','engine.py','startsave.py','localdata.py','updater.py','version.py','desktop.py','design.py','live.py'}
 MAX_FILE=8*1024*1024
 MAX_TOTAL=30*1024*1024
+API_REFRESH=180 # 2 unauthenticated API requests per 3 minutes, plus installation
+_api_checked=None
+_api_manifest=None
 
 def version_key(v):
     if not isinstance(v,str) or not re.fullmatch(r'\d{1,5}\.\d{1,5}\.\d{1,5}',v): raise ValueError('Ungültige Versionsnummer.')
@@ -18,14 +21,46 @@ def base_url(repo=REPOSITORY,branch=BRANCH):
     return f'https://raw.githubusercontent.com/{repo}/{branch}/'
 
 def fetch(url, limit=MAX_FILE):
-    # A unique query avoids independently cached manifest and program revisions.
+    host=urllib.parse.urlsplit(url).hostname
+    if host not in ('raw.githubusercontent.com','api.github.com') or not url.startswith('https://'):
+        raise ValueError('Unerwartete Downloadadresse.')
     url += ('&' if '?' in url else '?') + 'slm=' + secrets.token_hex(8)
-    req=urllib.request.Request(url,headers={'User-Agent':'SoulLinkManager-Updater','Cache-Control':'no-cache, no-store, max-age=0','Pragma':'no-cache'})
+    headers={'User-Agent':'SoulLinkManager-Updater','Cache-Control':'no-cache, no-store, max-age=0','Pragma':'no-cache'}
+    if host=='api.github.com':headers['Accept']='application/vnd.github+json'
+    req=urllib.request.Request(url,headers=headers)
     with urllib.request.urlopen(req,timeout=12) as r:
-        if not r.geturl().startswith('https://raw.githubusercontent.com/'): raise ValueError('Unerwartete Downloadadresse.')
+        target=urllib.parse.urlsplit(r.geturl())
+        if target.scheme!='https' or target.hostname!=host:raise ValueError('Unerwartete Downloadadresse.')
         b=r.read(limit+1)
     if len(b)>limit: raise ValueError('Update-Datei ist zu groß.')
     return b
+
+def api_base():
+    base_url() # validate repository and branch names
+    return f'https://api.github.com/repos/{REPOSITORY}/'
+
+def valid_commit(value):
+    if not isinstance(value,str) or not re.fullmatch(r'[0-9a-f]{40}',value):raise ValueError('Ungültiger GitHub-Commit.')
+    return value
+
+def api_content(commit,path,limit=MAX_FILE,get=None):
+    get=get or fetch
+    commit=valid_commit(commit)
+    if path!='update.json' and not re.fullmatch(r'app/[A-Za-z_][A-Za-z0-9_]*\.py',path):raise ValueError('Unzulässiger Update-Pfad.')
+    url=api_base()+'contents/'+path+'?ref='+commit
+    obj=json.loads(get(url,limit*2+8192))
+    if obj.get('type')!='file' or obj.get('encoding')!='base64' or obj.get('path')!=path:raise ValueError('Ungültige GitHub-Dateiantwort.')
+    b=base64.b64decode(''.join(obj['content'].split()),validate=True)
+    if len(b)>limit or obj.get('size')!=len(b):raise ValueError('Ungültige GitHub-Dateigröße.')
+    return b
+
+def pinned_manifest(get=None):
+    get=get or fetch
+    ref=json.loads(get(api_base()+'git/ref/heads/'+BRANCH,256*1024))
+    if ref.get('ref')!='refs/heads/'+BRANCH or ref.get('object',{}).get('type')!='commit':raise ValueError('Ungültige GitHub-Branch-Antwort.')
+    commit=valid_commit(ref['object']['sha'])
+    m=check_manifest(json.loads(api_content(commit,'update.json',256*1024,get)))
+    return {**m,'_commit':commit}
 
 def check_manifest(m):
     if not isinstance(m,dict): raise ValueError('Ungültiges Update-Manifest.')
@@ -39,25 +74,66 @@ def check_manifest(m):
     if len({n.lower() for n in files})!=len(files): raise ValueError('Doppelte Dateinamen.')
     return m
 
-def check(get=fetch, base=None):
-    base=base or base_url()
-    manifest=check_manifest(json.loads(get(base+'update.json',256*1024)))
+def check(get=None, base=None):
+    global _api_checked,_api_manifest
+    if get is not None or base is not None:
+        get=get or fetch; base=base or base_url()
+        manifest=check_manifest(json.loads(get(base+'update.json',256*1024)))
+        return manifest if version_key(manifest['version'])>version_key(VERSION) else None
+    # Keep the 10-second raw check, with a rate-limited authoritative API check
+    # even when raw incorrectly reports the installed version as current.
+    raw=None; error=None
+    try:raw=check_manifest(json.loads(fetch(base_url()+'update.json',256*1024)))
+    except Exception as e:error=e
+    now=time.monotonic()
+    if _api_checked is None or now-_api_checked>=API_REFRESH:
+        _api_checked=now
+        try:_api_manifest=pinned_manifest()
+        except Exception as e:logging.warning('GitHub API Versionsprüfung: %s',e)
+    candidates=[m for m in (_api_manifest,raw) if m is not None]
+    if not candidates:raise error or RuntimeError('Update-Server nicht erreichbar.')
+    manifest=max(candidates,key=lambda m:version_key(m['version']))
     return manifest if version_key(manifest['version'])>version_key(VERSION) else None
 
-def stage(manifest, root=ROOT, get=fetch, base=None):
-    manifest=check_manifest(manifest); root=Path(root); base=base or base_url()
+def stage(manifest, root=ROOT, get=None, base=None):
+    manifest=check_manifest(manifest); root=Path(root)
+    production=get is None and base is None
+    get=get or fetch
+    commit=None
+    if production:
+        # Resolve one immutable GitHub revision at installation time. Never
+        # trust a mutable branch URL or mix its files with a cached manifest.
+        wanted=version_key(manifest['version'])
+        manifest=pinned_manifest(get)
+        commit=manifest['_commit']
+        if version_key(manifest['version'])<wanted:raise ValueError('GitHub-Stand hat sich geändert. Bitte erneut prüfen.')
+        base=base_url(branch=commit)
+    else:base=base or base_url()
     if version_key(manifest['version'])<=version_key(VERSION): raise ValueError('Keine neuere Version.')
     work=Path(tempfile.mkdtemp(prefix='.slm-update-',dir=root)); app=work/'new_app'; app.mkdir()
     try:
         total=0
         for name,digest in manifest['files'].items():
-            # During a publication the CDN may briefly return an older file.
-            # Never install it: retry with a fresh request and check the same digest.
+            actual='kein Download'; b=None
             for attempt in range(3):
-                b=get(base+'app/'+name,MAX_FILE)
-                if hashlib.sha256(b).hexdigest()==digest:break
+                try:
+                    candidate=get(base+'app/'+name,MAX_FILE)
+                    actual=hashlib.sha256(candidate).hexdigest()
+                    if actual==digest:b=candidate;break
+                except Exception as e:
+                    if not production:raise
+                    logging.warning('Raw-Download %s: %s',name,e)
                 if attempt<2:time.sleep(.25*(attempt+1))
-            else:raise ValueError(f'Update-Datei stimmt nicht mit der Prüfsumme überein: {name}. Bitte erneut versuchen.')
+            if b is None and commit:
+                # Independent transport for the exact same immutable commit.
+                try:
+                    candidate=api_content(commit,'app/'+name,MAX_FILE,get)
+                    actual=hashlib.sha256(candidate).hexdigest()
+                    if actual==digest:b=candidate
+                except Exception as e:logging.warning('API-Dateidownload %s: %s',name,e)
+            if b is None:
+                logging.error('Update-Prüfsumme %s Commit=%s erwartet=%s erhalten=%s',name,commit,digest,actual)
+                raise ValueError(f'Update-Datei stimmt nicht mit der Prüfsumme überein: {name}. Bitte erneut versuchen.')
             total+=len(b)
             if total>MAX_TOTAL:raise ValueError('Update ist zu groß.')
             compile(b,name,'exec'); (app/name).write_bytes(b)

@@ -1,4 +1,4 @@
-import copy, hashlib, json, os, pathlib, tempfile, unittest
+import base64, copy, hashlib, json, os, pathlib, tempfile, unittest
 from unittest.mock import patch
 import localdata, updater
 
@@ -62,6 +62,57 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(updater.fetch(updater.base_url()+'update.json'),b'abc')
             self.assertEqual(updater.fetch(updater.base_url()+'update.json'),b'abc')
         self.assertNotEqual(urls[0],urls[1]);self.assertTrue(all('?slm=' in u for u in urls))
+    def fake_github(self, *, stale_raw=False, corrupt_raw=False, corrupt_api=False):
+        commit='a'*40
+        seen=[]
+        def fetch(url,limit):
+            seen.append(url)
+            if url.endswith('/git/ref/heads/main'):
+                return json.dumps({'ref':'refs/heads/main','object':{'type':'commit','sha':commit}}).encode()
+            if '/contents/' in url:
+                path,ref=url.split('/contents/',1)[1].split('?ref=')
+                self.assertEqual(ref,commit)
+                data=json.dumps(self.manifest).encode() if path=='update.json' else self.files[path.split('/')[1]]
+                if corrupt_api and path=='app/manager.py':data=b'# corrupt from API'
+                return json.dumps({'type':'file','path':path,'size':len(data),'encoding':'base64','content':base64.b64encode(data).decode()}).encode()
+            if url.endswith('/main/update.json'):
+                return json.dumps({**self.manifest,'version':updater.VERSION} if stale_raw else self.manifest).encode()
+            if f'/{commit}/app/' in url:
+                name=url.rsplit('/',1)[1]
+                return b'# stale raw bytes' if corrupt_raw and name=='manager.py' else self.files[name]
+            self.fail('unexpected URL '+url)
+        return fetch,seen,commit
+    def test_production_download_pinned_to_commit_and_api_fallback(self):
+        fake,seen,commit=self.fake_github(corrupt_raw=True)
+        with patch.object(updater,'fetch',side_effect=fake),patch.object(updater.time,'sleep'):
+            work=updater.stage(self.manifest,self.root)
+        self.assertIn('https://api.github.com/repos/'+updater.REPOSITORY+'/contents/app/manager.py?ref='+commit,seen)
+        self.assertFalse(any('/main/app/' in u for u in seen))
+        self.assertEqual((work/'new_app'/'manager.py').read_bytes(),self.files['manager.py'])
+        self.assertEqual(json.loads((work/'new_app'/'_installed_manifest.json').read_text())['_commit'],commit)
+    def test_production_rejects_bad_bytes_from_both_sources(self):
+        fake,seen,commit=self.fake_github(corrupt_raw=True,corrupt_api=True)
+        with patch.object(updater,'fetch',side_effect=fake),patch.object(updater.time,'sleep'),self.assertLogs(level='ERROR') as log:
+            with self.assertRaisesRegex(ValueError,'manager.py'):updater.stage(self.manifest,self.root)
+        self.assertIn(commit,' '.join(log.output));self.assertIn(self.manifest['files']['manager.py'],' '.join(log.output))
+        self.assertEqual((self.app/'manager.py').read_text(),'# old\n');self.assertEqual(list(self.root.glob('.slm-update-*')),[])
+    def test_api_detects_update_when_raw_manifest_stale(self):
+        fake,seen,commit=self.fake_github(stale_raw=True)
+        with patch.object(updater,'fetch',side_effect=fake),patch.object(updater,'_api_checked',None),patch.object(updater,'_api_manifest',None),patch.object(updater.time,'monotonic',return_value=10):
+            self.assertEqual(updater.check()['_commit'],commit)
+            self.assertEqual(updater.check()['version'],'99.0.0')
+        self.assertEqual(sum('/git/ref/' in u for u in seen),1)
+        self.assertEqual(sum('/main/update.json' in u for u in seen),2)
+    def test_api_failure_keeps_raw_version_check(self):
+        fake,seen,commit=self.fake_github()
+        def get(url,limit):
+            if 'api.github.com' in url:raise OSError('API unavailable')
+            return fake(url,limit)
+        with patch.object(updater,'fetch',side_effect=get),patch.object(updater,'_api_checked',None),patch.object(updater,'_api_manifest',None),self.assertLogs(level='WARNING'):
+            self.assertEqual(updater.check()['version'],'99.0.0')
+    def test_invalid_commit_rejected(self):
+        for value in ('main','../main','a'*39,'g'*40,None):
+            with self.assertRaises(ValueError):updater.valid_commit(value)
     def test_forbid_private_and_traversal(self):
         for n in ('../config.json','config.json','config.py','nested/manager.py'):
             m=copy.deepcopy(self.manifest); m['files'][n]='0'*64
