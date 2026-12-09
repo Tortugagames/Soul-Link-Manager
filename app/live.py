@@ -46,7 +46,8 @@ def decode(raw, *, party=False, separated=False):
     location=u16(b,0xda)
     # Shiny status is visible in-game; keep only the boolean.
     shiny=(u16(b,0xc)^u16(b,0xe)^u16(b,0x18)^u16(b,0x1a))<16
-    mon={'id':ident,'species':species,'name':name[:32],'location':location,'party':party,'shiny':shiny,'level':None,'hp':None,'maxhp':None}
+    origin=encounter_origin(location,b[0xdd]&127,b[0xdc],b[0xcd],u16(b,0xd8))
+    mon={'origin':origin,'id':ident,'species':species,'name':name[:32],'location':location,'party':party,'shiny':shiny,'level':None,'hp':None,'maxhp':None}
     if party:
         if separated:
             # Tracker layout: the encrypted stats tail begins at PK6 +0xE8.
@@ -80,6 +81,31 @@ def save_snapshot(data):
 LOCATIONS={6:'Escissia',8:'Route 1',9:'Route 1',10:'Aquarellia',12:'Route 2',13:'Route 2',14:'Nouvaria-Wald',16:'Route 3',17:'Route 3',18:'Nouvaria City',20:'Route 4',21:'Route 4',22:'Illumina City',24:'Prismaturm',26:'Labor von Flordelis',28:'Route 5',29:'Route 5',30:'Vanitéa',32:'Château Tristesse',34:'Route 6',35:'Route 6',36:'Magnum-Opus-Palast',38:'Route 7',39:'Route 7',40:'Relievera City',42:'Route 8',43:'Route 8',44:'Petrophia',46:'Route 9',47:'Route 9',48:'Kampfschloss',50:'Route 10',51:'Route 10',52:'Cromlexia',54:'Route 11',55:'Route 11',56:'Spiegelhöhle',58:'Yantara City',60:'Turm der Erkenntnis',62:'Route 12',63:'Route 12',64:'Tempera City',66:'Route 13',67:'Route 13',68:'Route 14',69:'Route 14',70:'Romantia City',72:'Pokéball-Fabrik',74:'Route 15',75:'Route 15',76:'Frescora',78:'Route 16',79:'Route 16',82:'Frosthöhle',84:'Route 17',85:'Route 17',86:'Fluxia City',88:'Route 18',89:'Route 18',90:'Mosaia',92:'Route 19',93:'Route 19',94:'Fractalia City',96:'Route 20',97:'Route 20',98:'Pokémon-Dorf',100:'Route 21',101:'Route 21',102:'Route 22',103:'Route 22',104:'Siegesstraße',106:'Pokémon Liga',108:'Batika City',110:'Kampfhaus',112:'Azurbucht',132:'Leuchthöhle',134:'Geolinkhöhle',135:'Geolinkhöhle',136:'Kalos-Kraftwerk',138:'Flare-Geheimbasis',140:'Omega-Höhle',142:'Hotelruine',144:'Kammer der Leere',146:'Meerestitanenhöhle',148:'Kontaktsafari'}
 
 def area_name(location):return LOCATIONS.get(location)
+
+# XY static gift signatures (location, original encounter level), independent of species.
+# Reference: PKHeX Encounters6XY and original trainer memory strings 1 and 3.
+GIFT_SIGNATURES={(10,5):'Starter',(22,10):'Geschenk · Illumina City',(44,20):'Geschenk · Petrophia',(60,32):'Geschenk · Turm der Erkenntnis',(62,30):'Geschenk · Route 12',(63,30):'Geschenk · Route 12'}
+GIFT_AREAS=tuple(dict.fromkeys(GIFT_SIGNATURES.values()))
+
+def encounter_origin(location,level,ball,memory,egg_location=0):
+    if egg_location or not area_name(location):return 'unknown'
+    # Memory 1 explicitly describes catching in a ball; 3 only describes meeting.
+    candidate=GIFT_SIGNATURES.get((location,level))
+    if candidate=='Starter' and ball==4:return 'starter'
+    if memory==1:return 'wild'
+    if candidate and ball==4 and (memory==3 or candidate=='Starter'):
+        return 'starter' if candidate=='Starter' else 'gift'
+    if candidate or memory in (2,3,4) or not ball:return 'unknown'
+    # Nonstandard/overwritten memories alone are not sufficient to classify a Poké Ball gift.
+    # A nonstandard ball is evidence of a catch outside the known fixed-ball gifts.
+    return 'wild' if ball!=4 else 'unknown'
+
+def pair_area(mon):
+    origin=mon.get('origin','unknown'); area=area_name(mon.get('location'))
+    if origin=='wild':return area
+    if origin=='starter' and area=='Aquarellia':return 'Starter'
+    if origin=='gift' and area:return 'Geschenk · '+area
+    return None
 
 class RPC:
     def __init__(self,timeout=.25):

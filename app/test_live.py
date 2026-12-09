@@ -6,17 +6,17 @@ from test_manager import synthetic_save
 # Independent reference encryption permutation table (PKHeX BlockPosition + inverse).
 PERM=('0123','0132','0213','0312','0231','0321','1023','1032','2013','3012','2031','3021','1203','1302','2103','3102','2301','3201','1230','1320','2130','3120','2310','3210')
 INV=(0,1,2,4,3,5,6,7,12,18,13,19,8,10,14,20,16,22,9,11,15,21,17,23)
-def fixture(sv=0,species=25,hp=17,location=12,party=True,ec_low=1234,pid=0x9a8b7c6d):
+def fixture(sv=0,species=25,hp=17,location=12,party=True,ec_low=1234,pid=0x9a8b7c6d,metlevel=5,ball=4,memory=1):
     ec=(sv<<13)|ec_low; raw=bytearray(260)
     struct.pack_into('<I',raw,0,ec);struct.pack_into('<H',raw,8,species);struct.pack_into('<I',raw,12,0x87654321);struct.pack_into('<I',raw,0x18,pid)
-    raw[0x40:0x40+12]='Pika12'.encode('utf-16-le');struct.pack_into('<H',raw,0xda,location);raw[0xdf]=25
+    raw[0x40:0x40+12]='Pika12'.encode('utf-16-le');struct.pack_into('<H',raw,0xda,location);raw[0xdf]=25;raw[0xdd]=metlevel;raw[0xdc]=ball;raw[0xcd]=memory
     struct.pack_into('<H',raw,6,sum(struct.unpack('<112H',raw[8:232]))&0xffff)
     raw[0xec]=15;struct.pack_into('<HH',raw,0xf0,hp,30)
     shuffled=b''.join(raw[8+56*int(k):8+56*(int(k)+1)] for k in PERM[INV[sv%24]])
     return bytes(raw[:8])+bytes(live.crypt(shuffled,ec))+(bytes(live.crypt(raw[232:],ec)) if party else b'')
 
-def sample(id='a'*24,area=12,hp=10,name='Pikachu',species=25,party=True,source='live'):
-    return dict(source=source,mons=[dict(id=id,location=area,name=name,species=species,party=party,hp=hp if party else None,maxhp=20 if party else None,level=5 if party else None)],badges=1,candies=1998,playtime=300)
+def sample(id='a'*24,area=12,hp=10,name='Pikachu',species=25,party=True,source='live',origin='wild'):
+    return dict(source=source,mons=[dict(id=id,origin=origin,location=area,name=name,species=species,party=party,hp=hp if party else None,maxhp=20 if party else None,level=5 if party else None)],badges=1,candies=1998,playtime=300)
 
 def op(s,kind,p=0,**kw):return core.apply(s,dict(kind=kind,player=p,**kw))
 def snap(s,p,sample):return op(s,'snapshot',p,run_token=s['run_token'],snapshot=sample)
@@ -154,5 +154,26 @@ class PresenceTests(unittest.TestCase):
             def close(self):pass
         with tempfile.TemporaryDirectory() as d,patch.object(engine,'save_parent',return_value=pathlib.Path(d)),patch.object(live,'RPC',return_value=R()),patch.object(live,'live_party',side_effect=ValueError('no team')):
             x=live.Reader().read({});self.assertTrue(x['active']);self.assertEqual(x['source'],'waiting')
+
+class GiftPairTests(unittest.TestCase):
+    def test_decoded_origin(self):
+        for loc,level,mem,expected in [(10,5,3,'starter'),(62,30,3,'gift'),(62,30,1,'wild'),(62,30,0,'unknown'),(12,5,1,'wild'),(22,10,3,'gift')]:
+            self.assertEqual(live.decode(fixture(location=loc,metlevel=level,memory=mem),party=True)['origin'],expected)
+    def test_same_area_gift_and_wild(self):
+        s=started()
+        for p in (0,1):
+            a=sample(id=str(p+1)*24,area=62,origin='wild');a['mons']+=sample(id=str(p+3)*24,area=62,origin='gift')['mons'];s=snap(s,p,a)
+            if p==0:self.assertFalse(any(core.visible_pair(x) for x in s['pairs']))
+        self.assertEqual({x['area'] for x in s['pairs'] if core.visible_pair(x)},{'Route 12','Geschenk · Route 12'})
+    def test_uncertain_and_manual(self):
+        s=snap(started(),0,sample(area=62,origin='unknown'));self.assertFalse(s['pairs']);s=op(s,'classify',id='a'*24,area='Geschenk · Route 12');s=snap(s,1,sample(id='b'*24,area=62,origin='gift'));self.assertTrue(core.visible_pair(s['pairs'][0]));self.assertEqual(s['pairs'][0]['area'],'Geschenk · Route 12')
+    def test_death_before_other_player_catches(self):
+        s=snap(started(),0,sample());s=snap(s,0,sample(hp=0));self.assertFalse(core.visible_pair(s['pairs'][0],True));s=snap(s,1,sample(id='b'*24));self.assertTrue(core.visible_pair(s['pairs'][0],True));self.assertFalse(core.visible_pair(s['pairs'][0]))
+    def test_pending_failure_hidden(self):
+        s=op(started(),'encounter',0,area='Route 2',name='FEHLGESCHLAGEN');s=op(s,'encounter',1,area='Route 2',name='Pika');self.assertFalse(core.visible_pair(s['pairs'][0]));self.assertFalse(core.visible_pair(s['pairs'][0],True))
+    def test_bot_gift_and_wild(self):
+        s=started();s=core.apply(s,core.bot_operation(s,'catch',species=25,name='A',area='Route 12'));s=core.apply(s,core.bot_operation(s,'catch',species=26,name='B',area='Geschenk · Route 12'));self.assertEqual({x['area'] for x in s['pairs']},{'Route 12','Geschenk · Route 12'})
+    def test_duplicate_gift_ambiguous(self):
+        a=sample(area=44,origin='gift');a['mons']+=sample(id='b'*24,area=44,origin='gift')['mons'];s=snap(started(),0,a);self.assertEqual(s['pairs'],[])
 
 if __name__=="__main__":unittest.main()

@@ -134,13 +134,13 @@ DIALOG=Dialogs()
 
 class PairList(tk.Frame):
     """Two independent sprite cells per row; retain selection and unchanged widgets."""
-    def __init__(self,parent,app):
-        super().__init__(parent,bg=C['card']);self.app=app;self.rows={};self.selected=None;self.token=None
+    def __init__(self,parent,app,grave=False):
+        super().__init__(parent,bg=C['card']);self.app=app;self.grave=grave;self.rows={};self.selected=None;self.token=None
         self.header=tk.Frame(self,bg=C['raised']);self.header.pack(fill='x');self.headers=[]
         for i,title in enumerate(('Gebiet','','','Status')):
             cell=label(self.header,title,9,bold=True);cell.grid(row=0,column=i,sticky='ew',padx=6,pady=8);self.headers.append(cell)
         self.columns(self.header)
-        self.empty=label(self,'Noch keine Soul Links vorhanden.',10,muted=True)
+        self.empty=label(self,'Noch keine verstorbenen Paare.' if grave else 'Noch keine vollständigen Soul Links.',10,muted=True)
     @staticmethod
     def columns(row):
         for i,w in enumerate((2,3,3,2)):row.columnconfigure(i,weight=w,uniform='paircol')
@@ -156,21 +156,29 @@ class PairList(tk.Frame):
             for row,_,_ in self.rows.values():row.destroy()
             self.rows={}
         for i in range(2):self.headers[i+1].config(text=s['players'][i])
+        selected_area=self.rows[self.selected][1][0] if self.selected in self.rows else None
+        visible={i:p for i,p in enumerate(s['pairs']) if core.visible_pair(p,self.grave)}
+        self.selected=next((i for i,p in visible.items() if p['area']==selected_area),None)
         for i,row in list(self.rows.items()):
-            if i>=len(s['pairs']):row[0].destroy();del self.rows[i]
-        if not s['pairs']:self.empty.pack(fill='x',pady=16)
+            if i not in visible:row[0].destroy();del self.rows[i]
+        if not visible:self.empty.pack(fill='x',pady=16)
         else:self.empty.pack_forget()
-        for i,pair in enumerate(s['pairs']):
+        for i,pair in visible.items():
             ids=pair.get('ids',[None,None]);species=tuple((s['observations'][j].get(ids[j]) or {}).get('species') for j in range(2))
-            signature=(pair['area'],tuple(pair['mons']),pair['status'],pair.get('cause',''),species)
+            killer=pair.get('death_player');cause=pair.get('cause','')
+            if self.grave and killer in (0,1):cause=(cause+' · ' if cause else '')+s['players'][killer]
+            signature=(pair['area'],tuple(pair['mons']),pair['status'],cause,species)
             existing=self.rows.get(i)
             if existing and existing[1]==signature:
+                existing[0].configure(highlightbackground=C['red'] if self.selected==i else C['edge'])
                 for j,widget in enumerate(existing[2]):
                     if species[j] and not widget.cget('image'):self.app.load_sprite(species[j],widget,small=True)
                 continue
             frame=tk.Frame(self,bg=C['card'],highlightthickness=1,highlightbackground=C['red'] if self.selected==i else C['edge']);self.columns(frame)
             if existing:frame.pack(fill='x',pady=3,before=existing[0]);existing[0].destroy()
-            else:frame.pack(fill='x',pady=3)
+            else:
+                later=next((self.rows[k][0] for k in sorted(self.rows) if k>i),None)
+                frame.pack(fill='x',pady=3,**({'before':later} if later else {}))
             label(frame,pair['area'],10,bold=True,wraplength=115).grid(row=0,column=0,sticky='ew',padx=6,pady=8)
             sprites=[]
             for j in range(2):
@@ -180,7 +188,7 @@ class PairList(tk.Frame):
                 label(cell,pair['mons'][j] or 'Offen',10,wraplength=120).pack(side='left',fill='x',expand=True)
             cell=tk.Frame(frame,bg=C['card']);cell.grid(row=0,column=3,sticky='ew',padx=6,pady=5)
             status=label(cell,pair['status'],10,bold=True);status.config(fg=C['danger'] if pair['status'] in ('Tot','Verloren') else C['green'] if pair['status']=='Team' else C['muted']);status.pack(fill='x')
-            if pair.get('cause'):label(cell,pair['cause'],8,muted=True,wraplength=95).pack(fill='x')
+            if cause:label(cell,cause,8,muted=True,wraplength=95).pack(fill='x')
             def bind(w):
                 w.bind('<Button-1>',lambda e,n=i:self.select(n));w.configure(cursor='hand2')
                 for child in w.winfo_children():bind(child)
@@ -322,7 +330,7 @@ class App:
             for button,(r,c) in zip(buttons,positions):button.grid(row=r,column=c,sticky='w',padx=(0,8),pady=3)
         f.bind('<Configure>',layout); layout()
     def build_overview(self):
-        s=self.s; team=sum(x['status']=='Team' for x in s['pairs']); deaths=sum(x['status']=='Tot' for x in s['pairs']); limit=6 if min(s['badges'])>=8 else 4
+        s=self.s; team=sum(x['status']=='Team' for x in s['pairs']); deaths=sum(core.visible_pair(x,True) for x in s['pairs']); limit=6 if min(s['badges'])>=8 else 4
         label(self.content,'DEINE CHALLENGE',9,muted=True,bold=True).pack(fill='x',pady=(0,4)); label(self.content,f'Run #{s["run"]:02d}',26,bold=True).pack(fill='x',pady=(0,14))
         self.metrics([('Orden',f'{min(8,min(s["badges"]))} / 8','Gemeinsam',None),('Level-Cap',str(core.CAPS[min(9,min(s["badges"]))]) if min(s['badges'])<10 else '–','Vereinbarte Regel',None),('Teampaare',f'{team} / {limit}','Dokumentiert',None),('Verlorene Paare',str(deaths),'Aktueller Run',C['danger'])])
         b=self.section('Euer Fortschritt','Automatisch erkannt · bei Bedarf manuell ergänzen.')
@@ -338,11 +346,11 @@ class App:
         for k,t,w in columns: tree.heading(k,text=t); tree.column(k,width=w,minwidth=60,anchor='w')
         tree.tag_configure('Tot',foreground=C['danger']); tree.tag_configure('Team',foreground=C['green']); return tree
     def build_pairs(self):
-        b=self.section('Soul Link Paare','Automatisch zugeordnete Pokémon mit Sprites. Wähle eine Zeile für manuelle Korrekturen.')
+        b=self.section('Soul Link Paare','Nur vollständige lebende Paare. Starter und Geschenke zählen getrennt. Unklare Fänge unter Herkunft / Zuordnung bestätigen.')
         self.pair_tree=PairList(b,self);self.pair_tree.pack(fill='x',pady=5);self.pair_tree.sync(self.s)
-        self.actionrow(b,[('Encounter eintragen',self.encounter,True),('Ins Team',lambda:self.status('Team'),False),('In die Box',lambda:self.status('Box'),False),('Paar gestorben',lambda:self.status('Tot'),False),('Eintrag korrigieren',self.correct_pair,False),('Pokémon zuordnen',self.assign_pair,False)])
+        self.actionrow(b,[('Encounter eintragen',self.encounter,True),('Ins Team',lambda:self.status('Team'),False),('In die Box',lambda:self.status('Box'),False),('Paar gestorben',lambda:self.status('Tot'),False),('Eintrag korrigieren',self.correct_pair,False),('Herkunft / Zuordnung',self.assign_pair,False)])
     def build_stats(self):
-        s=self.s; dead=[x for x in s['pairs'] if x['status']=='Tot']; counts=[sum(x.get('death_player')==i for x in dead) for i in range(2)]
+        s=self.s; dead=[x for x in s['pairs'] if core.visible_pair(x,True)]; counts=[sum(x.get('death_player')==i for x in dead) for i in range(2)]
         self.metrics([('Versuche',str(s['run']),'Insgesamt',None),('Fangpaare',str(sum(all(x['mons']) and x['status']!='Verloren' for x in s['pairs'])),'Aktueller Run',None),('Verlorene Paare',str(len(dead)),'Aktueller Run',C['danger'])])
         b=self.section('Aktueller Run','Vergangene Runs werden nicht gespeichert.')
         for i in range(2):
@@ -740,12 +748,13 @@ class App:
             else:self.announce(str(localdata.DATA_DIR))
         except OSError as e:self.error('Lokale Daten',e)
     def build_grave(self):
-        b=self.section('Friedhof','Nur Todesfälle des aktuellen Runs.')
-        tree=self.tree(b,[('run','Run',65),('area','Gebiet',130),('a',self.s['players'][0],125),('b',self.s['players'][1],125),('player','Verursacher',110),('cause','Todesursache',180)],12)
-        for h in [self.s]:
-            for x in h['pairs']:
-                if x['status']!='Tot':continue
-                idx=x.get('death_player'); tree.insert('','end',values=(h['run'],x['area'],*x['mons'],h['players'][idx] if idx in (0,1) else '–',x.get('cause','')),tags=('Tot',))
+        b=self.section('Friedhof','Verstorbene vollständige Soul Links des aktuellen Runs.')
+        self.pair_tree=PairList(b,self,grave=True);self.pair_tree.pack(fill='x',pady=5);self.pair_tree.sync(self.s)
+        self.actionrow(b,[('Fehlerkennung korrigieren',self.correct_grave,False)])
+    def correct_grave(self):
+        sel=self.pair_tree.selection()
+        if not sel:return self.announce('Wähle ein verstorbenes Paar.')
+        self.correct_pair()
     def fingerprint(self):
         self.capture_draft()
         try:
@@ -809,14 +818,14 @@ class App:
             self.reader=live.Reader();self.live_sample=None;self.live_signature=None;self.game_active=False
         if self.page in self.LOBBY_PAGES and (was_ready!=ready or not ready):
             if was_ready!=ready or n.get('connected')!=prev.get('connected') or n.get('game')!=prev.get('game') or n.get('seeded')!=prev.get('seeded') or n.get('players')!=prev.get('players'):self.show(self.page)
-        elif self.page=='pairs':
+        elif self.page in ('pairs','grave'):
             self.pair_tree.sync(n)
         elif self.page=='lobby' and (n['seeded']!=prev['seeded'] or n['run_token']!=prev['run_token'] or n['players']!=prev['players'] or n['connected']!=prev['connected'] or n['game']!=prev['game']):self.show('lobby')
         elif self.page in ('overview','stats','grave','live') and any(n.get(k)!=prev.get(k) for k in ('run','pairs','badges','players','ready','live') if self.page in ('stats','live') or k!='live'):
             old=self.canvas.yview()[0]; self.show(self.page); self.root.update_idletasks(); self.canvas.yview_moveto(old)
         if self.simulation:self.refresh_bot_controls()
         if ready and n['run_token']==prev['run_token']:
-            known={x['area'] for x in prev['pairs'] if x['status']=='Tot'}; new=[x['area'] for x in n['pairs'] if x['status']=='Tot' and x['area'] not in known]
+            known={x['area'] for x in prev['pairs'] if core.visible_pair(x,True)}; new=[x['area'] for x in n['pairs'] if core.visible_pair(x,True) and x['area'] not in known]
             if new: self.root.bell(); self.announce('Soul Link verloren: '+', '.join(new))
     def poll(self):
         if self.pending_seed and self.remote and not self.net_busy and not self.busy:
@@ -870,22 +879,31 @@ class App:
         name=DIALOG.askstring('Korrektur','Pokémonname oder FEHLGESCHLAGEN:',initialvalue=row['mons'][self.player],parent=self.root)
         if name:self.act('correct',index=int(sel[0]),name=name)
     def assign_pair(self):
-        sel=self.pair_tree.selection()
-        if not sel:return self.announce('Wähle ein Paar.')
-        info=self.s['live'][self.player] or {}; mons=info.get('mons',[])
-        used={x.get('ids',[None,None])[self.player] for i,x in enumerate(self.s['pairs']) if i!=int(sel[0])}
-        mons=[m for m in mons if m['id'] not in used]
-        if not mons:return self.announce('Keine noch zuordenbaren Pokémon erkannt.')
-        win=tk.Toplevel(self.root);win.title('Pokémon zuordnen');win.configure(bg=C['bg']);win.transient(self.root);desktop.set_icon(win)
-        wrap,body=card(win,'Pokémon auswählen');wrap.pack(fill='both',expand=True,padx=12,pady=12);win.geometry('600x450')
-        tree=self.tree(body,[('name','Pokémon',160),('area','Fangort',200),('place','Aufenthalt',100)],8)
-        for i,m in enumerate(mons):tree.insert('','end',iid=str(i),values=(m['name'],live.area_name(m['location']) or 'Unbekannt','Team' if m['party'] else 'Box'))
-        index=int(sel[0]);token=self.s['run_token']
+        # Also works without a selected complete pair; unresolved or one-sided entries are hidden.
+        sel=self.pair_tree.selection();p=self.player;token=self.s['run_token']
+        mons=list(self.s['observations'][p].values())
+        if not mons:return self.announce('Noch keine eigenen Pokémon erkannt.')
+        assigned={x.get('ids',[None,None])[p]:x for x in self.s['pairs']}
+        win=tk.Toplevel(self.root);win.title('Herkunft / Zuordnung');win.configure(bg=C['bg']);win.transient(self.root);desktop.set_icon(win)
+        wrap,body=card(win,'Pokémon zuordnen','Geschenke und Starter haben eigene Einträge. Bei unklarer Herkunft mit deinem Partner dasselbe Gebiet wählen.');wrap.pack(fill='both',expand=True,padx=12,pady=12);win.geometry('680x530')
+        tree=self.tree(body,[('name','Pokémon',145),('area','Erhaltungsort',150),('assigned','Zuordnung',210)],7)
+        for i,m in enumerate(mons):
+            row=assigned.get(m['id']);tree.insert('','end',iid=str(i),values=(m['name'],live.area_name(m['location']) or 'Unbekannt',row['area'] if row else live.pair_area(m) or 'Unklar'))
+        options=list(dict.fromkeys([*live.GIFT_AREAS,*live.LOCATIONS.values(),*[x['area'] for x in self.s['pairs']]]))
+        var=tk.StringVar(value=self.s['pairs'][int(sel[0])]['area'] if sel else '')
+        label(body,'Soul-Link-Gebiet (oder eindeutigen Geschenknamen eingeben)',10,muted=True).pack(fill='x',pady=(4,2));ttk.Combobox(body,textvariable=var,values=options).pack(fill='x')
+        def choose(e=None):
+            chosen=tree.selection()
+            if chosen:
+                m=mons[int(chosen[0])];row=assigned.get(m['id'])
+                if not sel:var.set(row['area'] if row else live.pair_area(m) or '')
+        tree.bind('<<TreeviewSelect>>',choose)
         def apply():
             chosen=tree.selection()
-            if chosen and token==self.s['run_token']:
-                self.act('assign',index=index,id=mons[int(chosen[0])]['id']);win.destroy()
-        Button(body,'Zuordnen',apply,accent=True).pack(fill='x');win.grab_set()
+            if not chosen or not var.get().strip():return self.announce('Pokémon und Gebiet wählen.')
+            if token!=self.s['run_token'] or p!=self.player:return win.destroy()
+            if self.act('classify',id=mons[int(chosen[0])]['id'],area=var.get()):win.destroy()
+        Button(body,'Zuordnen',apply,accent=True).pack(fill='x',pady=8);win.grab_set()
     def progress(self):
         n=DIALOG.askinteger('Fortschritt','Orden 0–8, Top 4 = 9, Champion = 10',initialvalue=self.s['badges'][self.player],minvalue=0,maxvalue=10,parent=self.root)
         if n is not None:self.act('progress',value=n)
@@ -914,7 +932,7 @@ class App:
         self.actionrow(b,[('Bot trennen' if self.bot_connected else 'Bot verbinden',self.toggle_bot,True),('Testlobby beenden',self.stop_simulation,False),('Host-Runwechsel simulieren',self.simulate_host_seed,False)])
         b=self.section('Bot-Spielereignisse','Ereignisse werden als echte Lobby-HTTP-Anfragen gesendet. Fanggebiet und Pokémon-ID gelten für einen neuen Fang; bei anderen Aktionen ein vorhandenes Pokémon auswählen.')
         if not hasattr(self,'bot_area'):self.bot_area=tk.StringVar(value='Route 2');self.bot_species=tk.StringVar(value='448');self.bot_name=tk.StringVar(value='Lucario');self.bot_choice=tk.StringVar()
-        for title,var,options in [('Fanggebiet',self.bot_area,list(dict.fromkeys(live.LOCATIONS.values()))),('Pokémon-ID (1–721)',self.bot_species,None),('Pokémonname',self.bot_name,None)]:
+        for title,var,options in [('Fanggebiet',self.bot_area,list(dict.fromkeys([*live.GIFT_AREAS,*live.LOCATIONS.values()]))),('Pokémon-ID (1–721)',self.bot_species,None),('Pokémonname',self.bot_name,None)]:
             label(b,title,10,muted=True).pack(fill='x',pady=(5,2))
             if options:ttk.Combobox(b,textvariable=var,values=options,state='readonly').pack(fill='x')
             else:entry(b,var).pack(fill='x')
@@ -925,7 +943,7 @@ class App:
     def refresh_bot_controls(self):
         if self.page!='settings' or self.settings_tab!='developer' or not self.simulation:return
         mons=(self.s['live'][1] or {}).get('mons',[])
-        self.bot_options={f'{m["name"]} · {live.area_name(m["location"]) or "?"} · {m["id"][:6]}':m['id'] for m in mons}
+        self.bot_options={f'{m["name"]} · {live.pair_area(m) or live.area_name(m["location"]) or "?"} · {m["id"][:6]}':m['id'] for m in mons}
         if hasattr(self,'bot_picker') and self.bot_picker.winfo_exists():
             self.bot_picker.configure(values=list(self.bot_options))
             if self.bot_choice.get() not in self.bot_options:self.bot_choice.set(next(iter(self.bot_options),''))

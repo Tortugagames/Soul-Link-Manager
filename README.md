@@ -1,6 +1,14 @@
-# Soul Link Manager 4.4.2 – Lobby-Ansichten
+# Soul Link Manager 4.4.3 – Geschenke & Soul Links
 
 Update über den Manager. Beide echten Spieler sollten dieselbe Version verwenden.
+
+## Neu in 4.4.3
+
+- Soul Links zeigt nur vollständige, nicht verstorbene Paare. Offene oder fehlgeschlagene Encounters bleiben intern gespeichert. Der Friedhof verwendet dieselbe Sprite-Liste, einschließlich Todesursache und verantwortlichem Spieler. Verstorbene vollständige Paare erscheinen ausschließlich dort.
+- Starter und Geschenke haben getrennte Paar-Schlüssel, unabhängig vom regulären Fanggebiet. Pokémon-Y-PK6-Daten enthalten keinen universellen Geschenk-Schalter: Erhaltungsort, ursprüngliches Level, Pokéball und ursprüngliche Trainer-Erinnerung werden kombiniert. Bekannte Geschenk-Signaturen nach PKHeX `Encounters6XY` (inklusive Route 12) werden berücksichtigt, ohne Pokémon-Arten des Originalspiels vorauszusetzen. Eine eindeutige Fang-Erinnerung wird als Fang behandelt. Bei unklarer Herkunft wird kein automatisches Paar gebildet. Bei veränderten Erinnerungen können auch reguläre Fänge eine manuelle Zuordnung benötigen.
+- Unter Soul Links → Herkunft / Zuordnung können eigene erkannte Pokémon einem normalen Gebiet, Starter oder separaten Geschenk-Eintrag zugeordnet werden, auch ohne sichtbares Paar. Für mehrere Geschenke am selben Ort vereinbaren beide Spieler eindeutige Namen (z. B. Geschenk · Petrophia 2). Bereits bestätigte Todesfälle werden nicht automatisch umgeordnet. K. o. vor Vervollständigung eines Paares bleibt intern erhalten.
+- Der Bot unterstützt Starter und bekannte Geschenk-Gebiete zusätzlich zu normalen Fanggebieten. Beide Manager auf 4.4.3 aktualisieren; ältere Clients liefern die neue Herkunftsinformation nicht.
+- Herkunftserkennung mit synthetischen PK6-Daten und Bot getestet; tatsächliche randomisierte Geschenk-Pokémon unter Azahar müssen noch überprüft werden.
 
 ## Neu in 4.4.2
 

@@ -110,8 +110,14 @@ def record_seed(s,p,token=None):
     return s
 
 
+def complete_pair(row):
+    return all(row['mons']) and 'FEHLGESCHLAGEN' not in row['mons']
+
+def visible_pair(row,grave=False):
+    return complete_pair(row) and ((row['status']=='Tot')==grave) and row['status']!='Verloren'
+
 def snapshot(s,p,snap):
-    from live import area_name
+    from live import pair_area
     if not s['seeded'][p]:return s
     if snap.get('source') not in ('save','live'):raise ValueError('Unbekannte Datenquelle')
     mons=snap.get('mons');
@@ -120,18 +126,24 @@ def snapshot(s,p,snap):
     # Ambiguous multiple Pokémon in an area are left for explicit correction.
     area_counts={}
     for candidate in mons:
-        loc=candidate.get('location'); area=area_name(loc) if type(loc)==int else None
+        if not isinstance(candidate,dict):raise ValueError('Ungültiges Pokémon')
+        loc=candidate.get('location'); prior=obs.get(candidate.get('id')) or {}
+        origin=prior.get('origin')
+        area=pair_area({**candidate,'origin':origin} if origin in ('wild','gift','starter') else candidate) if type(loc)==int else None
         if area:area_counts[area]=area_counts.get(area,0)+1
     for m in mons:
         ident=m.get('id'); species=m.get('species'); loc=m.get('location'); name=m.get('name')
         if not isinstance(ident,str) or len(ident)!=24 or any(c not in '0123456789abcdef' for c in ident) or ident in seen or type(species)!=int or not 1<=species<=721 or type(loc)!=int or not 0<=loc<=65535 or not isinstance(name,str) or not name.strip() or len(name)>32:raise ValueError('Ungültiges Pokémon')
         seen.add(ident); hp=m.get('hp'); maxhp=m.get('maxhp'); level=m.get('level'); party=m.get('party') is True
         if party and (type(hp)!=int or type(maxhp)!=int or type(level)!=int or not 1<=maxhp<=999 or not 0<=hp<=maxhp or not 1<=level<=100):raise ValueError('Ungültige Teamdaten')
-        m=dict(id=ident,species=species,name=name,location=loc,party=party,hp=hp if party else None,maxhp=maxhp if party else None,level=level if party else None,shiny=m.get('shiny') is True)
+        origin=m.get('origin','unknown'); origin=origin if origin in ('wild','gift','starter','unknown') else 'unknown'
+        previous=obs.get(ident)
+        if previous and previous.get('origin') in ('wild','gift','starter'):origin=previous['origin']
+        m=dict(id=ident,species=species,name=name,location=loc,origin=origin,party=party,hp=hp if party else None,maxhp=maxhp if party else None,level=level if party else None,shiny=m.get('shiny') is True)
         clean.append(m); previous=obs.get(ident)
         row=next((x for x in s['pairs'] if x.get('ids',[None,None])[p]==ident),None)
         if row is None:
-            area=area_name(loc)
+            area=pair_area(m)
             if area and area_counts.get(area)==1:
                 if m['shiny'] and any(x['area'].casefold()==area.casefold() and x['mons'][p] and x.get('ids',[None,None])[p]!=ident for x in s['pairs']):
                     # No silent pairing of two independent shiny encounters.
@@ -143,13 +155,12 @@ def snapshot(s,p,snap):
                     existing=dict(area=area,mons=['',''],ids=[None,None],status='Box',cause='',death_player=None);s['pairs'].append(existing)
                 ids=existing.setdefault('ids',[None,None])
                 # Never override a manual catch, duplicate clause, failed catch or death.
-                if existing['status'] not in ('Tot','Verloren') and not ids[p] and (not existing['mons'][p] or existing['mons'][p].casefold()==name.casefold()):
+                if existing['status']!='Verloren' and (existing['status']!='Tot' or not existing['mons'][p]) and not ids[p] and (not existing['mons'][p] or existing['mons'][p].casefold()==name.casefold()):
                     existing['mons'][p]=name;ids[p]=ident;row=existing
-        if row is not None:
-            row['mons'][p]=name
-            if previous and previous.get('source')==source and previous.get('party') and previous.get('hp',0) not in (None,0) and hp==0 and party and row['status'] not in ('Tot','Verloren'):
-                row.update(status='Tot',cause='K. o. automatisch erkannt',death_player=p,death_time=time.time())
-        obs[ident]={**m,'source':source}
+        if row is not None:row['mons'][p]=name
+        ko_seen=bool(previous and (previous.get('ko_seen') or (previous.get('source')==source and previous.get('party') and previous.get('hp') not in (None,0) and hp==0 and party)))
+        if row is not None and ko_seen and row['status'] not in ('Tot','Verloren'):row.update(status='Tot',cause='K. o. automatisch erkannt',death_player=p,death_time=time.time())
+        obs[ident]={**m,'source':source,'ko_seen':ko_seen}
     # Team means both actual partners are observed in their parties; never revive a dead or failed pair.
     inventories=[{m['id']:m for m in ((s['live'][i] or {}).get('mons',[]))} if i!=p else {m['id']:m for m in clean} for i in range(2)]
     for row in s['pairs']:
@@ -180,11 +191,11 @@ def apply(s, op):
         if row is None:
             row = dict(area=area, mons=['', ''], status='Box', cause='', death_player=None)
             s['pairs'].append(row)
-        if row['status'] == 'Tot':
+        if row['status'] == 'Tot' and row['mons'][p]:
             raise ValueError('Totes Paar bleibt tot.')
         if row['mons'][p]!=name:row.setdefault('ids',[None,None])[p]=None
         row['mons'][p] = name
-        if name == 'FEHLGESCHLAGEN' or 'FEHLGESCHLAGEN' in row['mons']:
+        if row['status']!='Tot' and (name == 'FEHLGESCHLAGEN' or 'FEHLGESCHLAGEN' in row['mons']):
             row['status'] = 'Verloren'
         elif row['status'] == 'Verloren':
             row['status'] = 'Box'
@@ -223,11 +234,30 @@ def apply(s, op):
             if other is not row and other.get('ids',[None,None])[p]==ident:raise ValueError('Pokémon ist bereits zugeordnet')
         row.setdefault('ids',[None,None])[p]=ident; row['mons'][p]=mon['name']
         if row['status']=='Verloren' and 'FEHLGESCHLAGEN' not in row['mons']:row['status']='Box'
+        if mon.get('ko_seen'):row.update(status='Tot',cause='K. o. automatisch erkannt',death_player=p,death_time=time.time())
+    elif kind == 'classify':
+        ident=op['id']; mon=s['observations'][p].get(ident); area=str(op.get('area','')).strip()[:100]
+        if not mon or not area:raise ValueError('Pokémon und eindeutiges Gebiet erforderlich.')
+        target=next((x for x in s['pairs'] if x['area'].casefold()==area.casefold()),None)
+        old=next((x for x in s['pairs'] if x.get('ids',[None,None])[p]==ident),None)
+        if old is target and target is not None:return s
+        if old and old['status']=='Tot':raise ValueError('Tote Paare dürfen nicht umgeordnet werden.')
+        if target and (target['status']=='Verloren' or (target['mons'][p] and (target.get('ids',[None,None])[p] or target['mons'][p].casefold()!=mon['name'].casefold())) or (target['status']=='Tot' and target['death_player']==p)):
+            raise ValueError('Dieser Encounter ist bereits belegt oder verloren.')
+        if old:
+            old['ids'][p]=None;old['mons'][p]='';old['status']='Box'
+            if not any(old['mons']):s['pairs'].remove(old)
+        if target is None:
+            target=dict(area=area,mons=['',''],ids=[None,None],status='Box',cause='',death_player=None);s['pairs'].append(target)
+        target.setdefault('ids',[None,None])[p]=ident;target['mons'][p]=mon['name']
+        if mon.get('ko_seen') and target['status']!='Tot':target.update(status='Tot',cause='K. o. automatisch erkannt',death_player=p,death_time=time.time())
     elif kind == 'correct_death':
         row=s['pairs'][int(op['index'])]
         if row.get('status')!='Tot' or row.get('cause')!='K. o. automatisch erkannt' or row.get('death_player')!=p:
             raise ValueError('Nur eine eigene automatisch erkannte Fehlmeldung kann korrigiert werden.')
         row.update(status='Box',cause='',death_player=None);row.pop('death_time',None)
+        ident=row.get('ids',[None,None])[p]
+        if ident in s['observations'][p]:s['observations'][p][ident]['ko_seen']=False
     elif kind == 'correct':
         row=s['pairs'][int(op['index'])]
         if row['status']=='Tot':raise ValueError('Todesfälle bleiben endgültig.')
@@ -328,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def bot_operation(s,kind,*,species='',name='',area='',ident=None):
     """Create the same protocol payload as a guest. Synthetic data only."""
-    from live import LOCATIONS
+    from live import LOCATIONS, GIFT_SIGNATURES, pair_area
     op=dict(protocol=44,player=1,rev=s['rev'],run_token=s['run_token'])
     if kind=='connect':return dict(op,kind='name',value='Bot')
     if kind=='seed':return dict(op,kind='seed')
@@ -341,11 +371,13 @@ def bot_operation(s,kind,*,species='',name='',area='',ident=None):
         name=str(name).strip()[:32]
         if not 1<=species<=721 or not name:raise ValueError('Pokémon-ID und Name prüfen.')
     if kind=='catch':
-        loc=next((k for k,v in LOCATIONS.items() if v==area),None)
+        gift=next((k for k,v in GIFT_SIGNATURES.items() if v==area),None)
+        loc=gift[0] if gift else next((k for k,v in LOCATIONS.items() if v==area),None)
+        origin='starter' if area=='Starter' else 'gift' if gift else 'wild'
         if loc is None:raise ValueError('Fanggebiet auswählen.')
-        if any(LOCATIONS.get(x['location'])==area for x in mons):raise ValueError('Bot hat hier bereits ein Pokémon gefangen.')
+        if any(pair_area(x)==area for x in mons):raise ValueError('Bot hat hier bereits ein Pokémon gefangen.')
         party=sum(x['party'] for x in mons)<6
-        mons.append(dict(id=secrets.token_hex(12),species=species,name=name,location=loc,party=party,hp=20 if party else None,maxhp=20 if party else None,level=5 if party else None,shiny=False))
+        mons.append(dict(id=secrets.token_hex(12),species=species,name=name,location=loc,origin=origin,party=party,hp=20 if party else None,maxhp=20 if party else None,level=5 if party else None,shiny=False))
     elif kind=='badge':
         info['badges']=min(8,s['badges'][1]+1)
     elif kind in ('level','evolve','move','ko'):
