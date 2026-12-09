@@ -1,3 +1,12 @@
+# Soul Link Manager 4.6.2 – Fensterstabilität
+
+## Neu in 4.6.2
+
+- Windows verwaltet wieder den nativen Fensterrahmen und das Verschieben, Minimieren, Maximieren und Andocken. Die eigene synchrone Nachrichtenweiterleitung beim Ziehen und die Änderungen am nativen Fensterstil wurden entfernt.
+- Die Titelleiste wird, soweit Windows dies unterstützt, passend zum gewählten Theme eingefärbt. Der leuchtende V4.6.1-Header, alle Karten, Icons, Farben und die Seitenleiste bleiben erhalten. Die native Titelleiste liegt nun oberhalb des Design-Headers; die Fensterknöpfe werden nicht doppelt angezeigt.
+- Der Header wird nur neu gerendert, wenn sich seine Größe oder Palette ändert. Reine Positionsänderungen verursachen kein erneutes Rendering.
+- Keine Änderungen am Updater, an der Spiel-/Lobby-Logik oder an persönlichen Daten. Windows-Praxistest für das konkrete Absturzproblem steht noch aus.
+
 # Soul Link Manager 4.6.1 – Reference UI
 
 ## Neu in 4.6.1

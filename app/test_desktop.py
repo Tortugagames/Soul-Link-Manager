@@ -44,18 +44,32 @@ class DesktopTests(unittest.TestCase):
         png=design.panel_png(95,34,17,'#321524','#412133','#ce2854',None)
         n=struct.unpack('>I',png[33:37])[0];raw=zlib.decompress(png[41:41+n]);stride=95*4+1
         self.assertEqual(raw[4],0);self.assertEqual(raw[stride*17+1+47*4+3],255)
-    def test_integrated_chrome_platform_fallback(self):
-        with patch.object(desktop.os,'name','posix'):
-            self.assertFalse(desktop.integrated_chrome(Mock(),'#171419','#ffffff'))
-            self.assertFalse(desktop.drag_caption(Mock()))
-    def test_integrated_chrome_preserves_native_frame_and_rolls_back(self):
-        native=0x00C00000|0x00040000|0x00080000|0x00020000|0x00010000
-        for success in (True,False):
-            u=Mock();u.GetWindowLongW.side_effect=[native,native&~0x00C00000];u.SetWindowLongW.return_value=native;u.SetWindowPos.return_value=success
-            with patch.object(desktop.os,'name','nt'),patch.object(desktop,'_chrome_handles',return_value=(u,123)),patch.object(desktop,'dark_caption'),patch.object(desktop.ctypes,'set_last_error',create=True):
-                self.assertEqual(desktop.integrated_chrome(Mock(),'#171419','#ffffff'),success)
-            self.assertEqual(u.SetWindowLongW.call_args_list[0].args,(123,-16,native&~0x00C00000))
-            if not success:self.assertEqual(u.SetWindowLongW.call_args_list[-1].args,(123,-16,native))
+    def test_native_caption_platform_fallback(self):
+        with patch.object(desktop.os,'name','posix'),patch.object(desktop,'_chrome_handles') as handles:
+            desktop.dark_caption(Mock(),'#171419','#ffffff')
+            handles.assert_not_called()
+    def test_native_caption_only_changes_colors(self):
+        user=Mock();dwm=Mock();dwm.DwmSetWindowAttribute.return_value=0
+        with patch.object(desktop.os,'name','nt'),patch.object(desktop,'_chrome_handles',return_value=(user,123)),patch.object(desktop.ctypes,'WinDLL',return_value=dwm,create=True):
+            desktop.dark_caption(Mock(),'#171419','#ffffff')
+        self.assertEqual([x.args[1] for x in dwm.DwmSetWindowAttribute.call_args_list],[20,35,36])
+        self.assertEqual(user.mock_calls,[])
+    def test_older_windows_caption_fallback(self):
+        user=Mock();dwm=Mock();dwm.DwmSetWindowAttribute.side_effect=[-1,0,-1,-1]
+        with patch.object(desktop.os,'name','nt'),patch.object(desktop,'_chrome_handles',return_value=(user,123)),patch.object(desktop.ctypes,'WinDLL',return_value=dwm,create=True):
+            desktop.dark_caption(Mock(),'#171419','#ffffff')
+        self.assertEqual([x.args[1] for x in dwm.DwmSetWindowAttribute.call_args_list],[20,19,35,36])
+        self.assertEqual(user.mock_calls,[])
+    def test_app_chrome_only_calls_native_coloring(self):
+        root=Mock();root.winfo_exists.return_value=True;root.winfo_ismapped.return_value=True
+        a=SimpleNamespace(root=root,ribbon=Mock())
+        with patch.object(desktop,'dark_caption') as color:
+            manager.App.refresh_chrome(a);color.assert_called_once_with(root,manager.C['side'],manager.C['text'])
+        self.assertEqual(a.ribbon.mock_calls,[])
+    def test_ribbon_does_not_redraw_on_move(self):
+        ribbon=Mock();ribbon.winfo_width.return_value=1600;ribbon.winfo_height.return_value=68;ribbon.drawn=(1600,68,tuple(manager.C.items()))
+        manager.Ribbon.paint(ribbon)
+        ribbon.delete.assert_not_called()
     def test_archive_dates(self):
         s=core.fresh(); n=core.archive(s,'Verloren'); self.assertEqual(n['history'],[]); self.assertGreaterEqual(n['start'],s['start']); self.assertEqual(n['run'],s['run']+1)
     def test_launcher_no_overwrite_custom(self):

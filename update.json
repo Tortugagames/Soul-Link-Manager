@@ -1,14 +1,14 @@
 {
-  "version": "4.6.1",
+  "version": "4.6.2",
   "files": {
-    "manager.py": "ef5a59e8a40661c19929f65764841f2e502d3d9abfef54660034a4ea4ce8b92a",
+    "manager.py": "0cdab9e0eb81da117919a4cd24b554b43e76e79bb3e610222d72705a8be299d8",
     "core.py": "765eeafa436f931883decff0268afdf9e332381ef9896d204f6872a9418358b8",
     "engine.py": "f3c97cb02c3a38b7acf5f1ef7af179aa11e40638cd232ac28d00186bc128746a",
     "startsave.py": "c7c02936018f837714ec131c5dc972e671df6bdad19f7f989f11c60750df778c",
     "localdata.py": "048aca171dec011f5143ba4cc0e1fd9794e5adc39907895bc1eac98924006354",
     "updater.py": "09ad5d73893eecf7e89c77e7d39a1002e55307174ae9b5e78370e25c5d16d7da",
-    "version.py": "ac6e94f2fcae568367ea4cc2d9256866d30064d8ce2b0fc0c574bb290a84f16a",
-    "desktop.py": "1edaf59bb7395a89054ad1457e72167f543b696c5b20b9de3776f8d64eec6391",
+    "version.py": "e7eaab2657d10da1dac945368f20e49ecda47718ce6f0969429cdc32b4038db9",
+    "desktop.py": "faff4da5be9d5aea780d97b8fe58db814fa8d32b4be2aba3c4e5db7a53191ee8",
     "design.py": "601cbb3d103a52625e905c26bbada3d7560af5d95a08f435906c3026ee7728a6",
     "live.py": "2e4fca131648cc562dcf7fe777309481c8aeea9fc3fb1f1b25bf80c41f9705ec"
   }

@@ -102,40 +102,13 @@ def dark_caption(window, background, foreground):
     if os.name!='nt':return
     try:
         _,hwnd=_chrome_handles(window);dwm=ctypes.WinDLL('dwmapi')
-        dwm.DwmSetWindowAttribute.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_void_p,ctypes.c_uint]
+        dwm.DwmSetWindowAttribute.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_void_p,ctypes.c_uint];dwm.DwmSetWindowAttribute.restype=ctypes.c_long
         def colorref(s):
             r,g,b=bytes.fromhex(s[1:]);return r|(g<<8)|(b<<16)
         dark=ctypes.c_int(int(sum(bytes.fromhex(background[1:]))<384))
-        for attr,value in ((20,dark),(35,ctypes.c_uint(colorref(background))),(36,ctypes.c_uint(colorref(foreground)))):
+        # Appearance only. Never remove WS_CAPTION or send move/resize messages.
+        if dwm.DwmSetWindowAttribute(hwnd,20,ctypes.byref(dark),ctypes.sizeof(dark))!=0:
+            dwm.DwmSetWindowAttribute(hwnd,19,ctypes.byref(dark),ctypes.sizeof(dark))
+        for attr,value in ((35,ctypes.c_uint(colorref(background))),(36,ctypes.c_uint(colorref(foreground)))):
             dwm.DwmSetWindowAttribute(hwnd,attr,ctypes.byref(value),ctypes.sizeof(value))
     except (OSError,ValueError,AttributeError):logging.debug('Native Titelleistenfarbe nicht verfügbar',exc_info=True)
-
-
-def integrated_chrome(window, background, foreground):
-    """Remove only the caption, preserving native resizable frame/taskbar/system menu.
-    Fall back to the normal Windows caption if the native change is rejected.
-    """
-    if os.name!='nt':return False
-    dark_caption(window,background,foreground)
-    try:
-        user,hwnd=_chrome_handles(window)
-        user.GetWindowLongW.argtypes=[ctypes.c_void_p,ctypes.c_int];user.GetWindowLongW.restype=ctypes.c_long
-        user.SetWindowLongW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_long];user.SetWindowLongW.restype=ctypes.c_long
-        user.SetWindowPos.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_int,ctypes.c_uint];user.SetWindowPos.restype=ctypes.c_int
-        style=user.GetWindowLongW(hwnd,-16);caption=0x00C00000;framechanged=0x0037
-        if not style&caption:return True
-        ctypes.set_last_error(0);previous=user.SetWindowLongW(hwnd,-16,style&~caption)
-        if not previous and ctypes.get_last_error():return False
-        if not user.SetWindowPos(hwnd,None,0,0,0,0,framechanged) or user.GetWindowLongW(hwnd,-16)&caption:
-            user.SetWindowLongW(hwnd,-16,style);user.SetWindowPos(hwnd,None,0,0,0,0,framechanged);return False
-        return True
-    except (OSError,AttributeError,ValueError):
-        logging.exception('Integrierte Titelleiste nicht verfügbar');return False
-
-
-def drag_caption(window):
-    if os.name!='nt':return False
-    try:
-        user,hwnd=_chrome_handles(window);user.ReleaseCapture();user.SendMessageW.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_size_t,ctypes.c_ssize_t];user.SendMessageW.restype=ctypes.c_ssize_t
-        x,y=window.winfo_pointerxy();user.SendMessageW(hwnd,0x00A1,2,((y&0xffff)<<16)|(x&0xffff));return True
-    except (OSError,AttributeError):return False

@@ -34,15 +34,17 @@ def surface(canvas,x1,y1,x2,y2,r,fill,top=None,edge=None,tag=None):
     canvas.create_image(x1,y1,anchor='nw',image=image,tags=() if tag is None else (tag,))
 
 class Ribbon(tk.Canvas):
-    """Branded chrome, with working native Windows window controls when available."""
+    """Decorative header; Windows/Tk own the actual non-client frame and movement."""
     def __init__(self,parent,app):
         super().__init__(parent,height=68,bg=C['bg'],bd=0,highlightthickness=0)
-        self.app=app;self.integrated=False;self.image=None;self.hot=None;self.press=None
-        self.bind('<Configure>',self.paint);self.bind('<Motion>',self.motion);self.bind('<Leave>',self.leave)
-        self.bind('<Button-1>',self.down);self.bind('<ButtonRelease-1>',self.up);self.bind('<Double-Button-1>',self.double)
+        self.app=app;self.image=None;self.pill_image=None;self.drawn=None
+        # No native message dispatch, mouse capture or custom move/resize loop.
+        self.bind('<Configure>',self.paint)
     def paint(self,e=None):
         w,h=self.winfo_width(),self.winfo_height()
-        if w<10:return
+        if w<10 or h<10:return
+        signature=(w,h,tuple(C.items()))
+        if signature==self.drawn:return
         self.delete('all')
         self.image=tk.PhotoImage(master=self,data=base64.b64encode(design.ribbon_png(((w+63)//64)*64,h,C['bg'],C['red'])))
         self.create_image(0,0,image=self.image,anchor='nw')
@@ -51,43 +53,8 @@ class Ribbon(tk.Canvas):
         x=70+tkfont.Font(self,font=F(16,'bold')).measure('Soul Link Manager')+20
         self.pill_image=tk.PhotoImage(master=self,data=base64.b64encode(design.panel_png(95,h-34,17,design.mix(C['side'],C['red'],.13),design.mix(C['side'],C['red'],.19),C['red'],None)));self.create_image(x,17,anchor='nw',image=self.pill_image)
         self.create_text(x+46,h/2,text='V'+VERSION,font=F(12,'bold'),fill=C['danger'])
-        self.create_line(0,h-1,w,h-1,fill=C['edge']);self.paint_controls()
-    def paint_controls(self):
-        self.delete('controls')
-        if not self.integrated:return
-        w,h=self.winfo_width(),self.winfo_height()
-        for j,key in enumerate(('min','max','close')):
-            x=w-150+j*50;cx=x+25;cy=h/2
-            if self.hot==key:self.create_rectangle(x,0,x+50,h,fill=C['red'] if key=='close' else C['raised'],outline='',tags='controls')
-            kw=dict(fill=C['text'],width=1.8,capstyle='round',tags='controls')
-            if key=='min':self.create_line(cx-8,cy,cx+8,cy,**kw)
-            elif key=='max':
-                if self.app.root.state()=='zoomed':
-                    self.create_rectangle(cx-5,cy-8,cx+8,cy+5,outline=C['text'],width=1.5,tags='controls');self.create_rectangle(cx-8,cy-5,cx+5,cy+8,fill=C['bg'],outline=C['text'],width=1.5,tags='controls')
-                else:self.create_rectangle(cx-7,cy-7,cx+7,cy+7,outline=C['text'],width=1.8,tags='controls')
-            else:self.create_line(cx-7,cy-7,cx+7,cy+7,**kw);self.create_line(cx-7,cy+7,cx+7,cy-7,**kw)
-    def hit(self,x):
-        i=(x-(self.winfo_width()-150))//50
-        return ('min','max','close')[i] if self.integrated and 0<=i<3 else None
-    def motion(self,e):
-        hot=self.hit(e.x)
-        if hot!=self.hot:self.hot=hot;self.paint_controls()
-    def leave(self,e=None):self.hot=None;self.paint_controls()
-    def down(self,e):
-        self.press=self.hit(e.x)
-        if self.integrated and not self.press:desktop.drag_caption(self.app.root)
-    def up(self,e):
-        key=self.hit(e.x);old=self.press;self.press=None
-        if key and key==old:
-            if key=='min':self.app.root.iconify()
-            elif key=='max':self.toggle_max()
-            else:self.app.close()
-    def toggle_max(self):
-        if not self.integrated:return
-        root=self.app.root
-        root.state('normal' if root.state()=='zoomed' else 'zoomed');self.paint_controls();root.after_idle(self.app.refresh_chrome)
-    def double(self,e):
-        if not self.hit(e.x):self.toggle_max()
+        self.create_line(0,h-1,w,h-1,fill=C['edge'])
+        self.drawn=signature
 
 class Button(tk.Canvas):
     def __init__(self,parent,text,command,*,accent=False,bg=None,nav=False,icon=None):
@@ -454,7 +421,7 @@ class App:
         self.toast_frame=NeonToast(main);self.toast_frame.configure(width=390); self.toast=label(self.toast_frame.body,'',10,wraplength=350);self.toast.pack(fill='x')
     def refresh_chrome(self):
         if not self.root.winfo_exists() or not self.root.winfo_ismapped():return
-        self.ribbon.integrated=desktop.integrated_chrome(self.root,C['side'],C['text']);self.ribbon.paint()
+        desktop.dark_caption(self.root,C['side'],C['text'])
     def resize_content(self,e):
         if int(float(self.canvas.itemcget(self.content_id,'width')))!=e.width:
             self.canvas.itemconfigure(self.content_id,width=e.width)
