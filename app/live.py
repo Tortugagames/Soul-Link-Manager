@@ -145,12 +145,21 @@ def live_party(rpc,selected=False):
     if not mons or len({m['id'] for m in mons})!=len(mons):raise ValueError('Team nicht eindeutig erkannt')
     return mons
 
+def game_running():
+    """Independent read-only title probe, even without a configured save path."""
+    rpc=None
+    try:
+        rpc=RPC();rpc.select_y();return True
+    except (OSError,ValueError,struct.error):return False
+    finally:
+        if rpc:rpc.close()
+
 class Reader:
     def __init__(self):self.stamp=None;self.saved=None;self.was_live=False
     def read(self,cfg):
-        parent=engine.save_parent(cfg.get('saveParent','')); path=parent/engine.TITLE_FOLDER/'data'/'00000001'/'main'
         changed=False; save_error=None
         try:
+            parent=engine.save_parent(cfg.get('saveParent','')); path=parent/engine.TITLE_FOLDER/'data'/'00000001'/'main'
             if path.is_file():
                 st=path.stat(); stamp=(str(path),st.st_mtime_ns,st.st_size)
                 if stamp!=self.stamp:

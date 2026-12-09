@@ -85,4 +85,29 @@ class CorrectionInterfaceTests(unittest.TestCase):
         with patch.object(manager.DIALOG,'askstring',return_value='Sparky'):
             manager.App.correct_pair(a);a.act.assert_called_once_with('correct',index=0,name='Sparky')
 
+class LivePresenceInterfaceTests(unittest.TestCase):
+    def fake(self,**kwargs):
+        s=core.fresh();s['seeded']=[True,True]
+        a=SimpleNamespace(root=Mock(),live_tick=Mock(),lobby_active=Mock(return_value=True),live_busy=False,s=s,player=0,cfg={},reader=Mock(),busy=False,pending_seed=None,config_confirmed=True,simulation=False,sim_pause_live=False,net_busy=True,game_active=True,live_sample='old',live_signature='old',publish_presence=Mock(),update_live_label=Mock(),worker=Mock(),act=Mock())
+        a.__dict__.update(kwargs);return a
+    def test_game_closure_detected_during_network_request(self):
+        a=self.fake();a.reader.read.return_value=dict(source='waiting',mons=[],active=False)
+        manager.App.live_tick(a);read,done,fail=a.worker.call_args.args;done(read())
+        self.assertFalse(a.game_active);a.publish_presence.assert_called_once();a.act.assert_not_called();self.assertIsNone(a.live_signature)
+    def test_status_checked_during_generation_without_seed_or_save_path(self):
+        a=self.fake(busy=True,config_confirmed=False);a.s['seeded'][0]=False
+        with patch.object(manager.live,'game_running',return_value=False) as probe:
+            manager.App.live_tick(a);read,done,fail=a.worker.call_args.args;done(read());probe.assert_called_once()
+        self.assertFalse(a.game_active);a.reader.read.assert_not_called();a.publish_presence.assert_called_once()
+    def test_old_probe_ignored_after_run_change(self):
+        a=self.fake();manager.App.live_tick(a);_,done,_=a.worker.call_args.args;a.s['run_token']='new'
+        done(dict(source='waiting',active=False));self.assertTrue(a.game_active);a.publish_presence.assert_not_called()
+    def test_presence_includes_seed_file_and_generation(self):
+        a=self.fake(seed_generating=True,local_seed_exists=Mock(return_value=True))
+        n=manager.App.presence_payload(a);self.assertTrue(n['generating']);self.assertTrue(n['seed_exists'])
+    def test_seed_exists_after_file_removal(self):
+        with tempfile.TemporaryDirectory() as d:
+            a=self.fake(cfg={'output':d},seed_failed=False)
+            self.assertFalse(manager.App.local_seed_exists(a));p=pathlib.Path(d)/manager.engine.DEST;p.touch();self.assertTrue(manager.App.local_seed_exists(a));a.seed_failed=True;self.assertFalse(manager.App.local_seed_exists(a));a.seed_failed=False;p.unlink();self.assertFalse(manager.App.local_seed_exists(a))
+
 if __name__=='__main__':unittest.main()

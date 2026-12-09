@@ -44,6 +44,8 @@ def fresh(n=1):
         'pairs': [],
         'history': [], # compatibility with older clients; always empty
         'seeded': [False,False],
+        'generating': [False,False],
+        'seed_exists': [None,None],
         'observations': [{},{}],
         'live': [None,None],
         'connected': [False,False],
@@ -61,21 +63,37 @@ def migrate(s):
     s.setdefault('seeded',[True,True]) # an existing run is already in progress
     s.setdefault('observations',[{},{}]); s.setdefault('live',[None,None]); s.setdefault('run_token',secrets.token_hex(12))
     s.setdefault('connected',[False,False]);s.setdefault('game',[False,False])
+    s.setdefault('generating',[False,False]);s.setdefault('seed_exists',[None,None])
     return s
 
 def new_lobby(s, name):
     # New session, same seed/run counter. Never reuse the previous lobby's observations.
-    n=fresh(s['run']);n['players'][0]=name;n['seeded']=s['seeded'][:];n['rev']=s['rev']+1
+    n=fresh(s['run']);n['players'][0]=name;n['seeded']=s['seeded'][:];n['seed_exists']=[False,False];n['rev']=s['rev']+1
     return n
 
-def lobby_ready(s):
-    return all(s.get('connected',[False,False])) and all(s.get('game',[False,False])) and all(s['seeded'])
+def seed_ready(s):
+    # A previous ROM is not a completed seed for a new shared run.
+    return all(s['connected']) and all(s['seeded']) and not any(s.get('generating',[False,False])) and all(v is True for v in s.get('seed_exists',[None,None]))
 
-def presence(s,p,connected,game):
-    game=bool(connected and game and s['seeded'][p]);connected=bool(connected)
-    if s['connected'][p]==connected and s['game'][p]==game and (game or s['live'][p] is None):return s
-    n=copy.deepcopy(s);n['connected'][p]=connected;n['game'][p]=game
-    if not game:
+def lobby_ready(s):
+    return seed_ready(s) and all(s.get('game',[False,False]))
+
+def seed_label(s,p):
+    if s.get('generating',[False,False])[p]:return 'Seed wird erstellt',False
+    if seed_ready(s):return 'Seed bereit',True
+    if s['seeded'][p] and s.get('seed_exists',[None,None])[p] is True and s['connected'][p]:return 'Warte auf beide Seeds',False
+    return 'Seed ausstehend',False
+
+def presence(s,p,connected,game,generating=None,seed_exists=None):
+    # The game running and the readiness of the current run are independent facts.
+    connected=bool(connected);game=bool(connected and game)
+    old_gen=s.get('generating',[False,False])[p];old_exists=s.get('seed_exists',[None,None])[p]
+    generating=bool(connected and (old_gen if generating is None else generating))
+    seed_exists=old_exists if seed_exists is None else bool(seed_exists)
+    if not connected:seed_exists=False
+    if s['connected'][p]==connected and s['game'][p]==game and old_gen==generating and old_exists==seed_exists and ((game and not generating) or s['live'][p] is None):return s
+    n=copy.deepcopy(s);n.setdefault('generating',[False,False]);n.setdefault('seed_exists',[None,None]);n['connected'][p]=connected;n['game'][p]=game;n['generating'][p]=generating;n['seed_exists'][p]=seed_exists
+    if not game or generating:
         n['live'][p]=None
         # Do not compare HP across a disconnection; keep identity and confirmed deaths.
         for mon in n['observations'][p].values():mon['source']='offline'
@@ -106,7 +124,7 @@ def record_seed(s,p,token=None):
     if token is not None and token!=s['run_token']:raise ValueError('Run hat gewechselt.')
     if p==1 and s['seeded'][1]:return s # idempotent retry, never starts host's next run
     if s['seeded'][p]:s=archive(s)
-    s['seeded'][p]=True; s['observations'][p]={};s['live'][p]=None
+    s['seeded'][p]=True; s['generating'][p]=False;s['seed_exists'][p]=True;s['observations'][p]={};s['live'][p]=None
     return s
 
 
@@ -118,7 +136,7 @@ def visible_pair(row,grave=False):
 
 def snapshot(s,p,snap):
     from live import pair_area
-    if not s['seeded'][p]:return s
+    if not s['seeded'][p] or s.get('generating',[False,False])[p]:return s
     if snap.get('source') not in ('save','live'):raise ValueError('Unbekannte Datenquelle')
     mons=snap.get('mons');
     if not isinstance(mons,list) or len(mons)>936:raise ValueError('Ungültiger Pokémon-Bestand')
@@ -224,7 +242,7 @@ def apply(s, op):
     elif kind == 'name':
         s['players'][p] = op['value'].strip()[:40] or f'Spieler {p+1}'
     elif kind == 'presence':
-        return presence(s,p,op.get('connected') is True,op.get('game') is True)
+        return presence(s,p,op.get('connected') is True,op.get('game') is True,op.get('generating'),op.get('seed_exists'))
     elif kind == 'seed':
         s=record_seed(s,p,op.get('run_token'))
     elif kind == 'snapshot':
@@ -346,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
                     # Heartbeats use the current session, not a possibly outdated revision.
                     if op.get('run_token')!=state['run_token']:return self.reply(200,state)
                     self.server.guest_seen=time.monotonic() if op.get('connected') is True else None
-                    n=presence(state,1,op.get('connected') is True,op.get('game') is True)
+                    n=presence(state,1,op.get('connected') is True,op.get('game') is True,op.get('generating'),op.get('seed_exists'))
                     if n is not state:self.server.commit_state(n)
                     return self.reply(200,self.server.get_state())
                 if op.get('kind')=='seed':

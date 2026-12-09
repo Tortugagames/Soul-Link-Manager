@@ -1,4 +1,10 @@
-# Soul Link Manager 4.5.2 – Spielstart & Animation
+# Soul Link Manager 4.5.3 – Lobby-Status
+
+## Neu in 4.5.3
+
+- Pokémon-Y-Status unabhängig von Seed-Erstellung und Netzwerk-Synchronisation per RPC prüfen (1,2 Sekunden). Bei fehlendem Titel/RPC keine alten Spieldaten als aktiv anzeigen.
+- Seed-Bereitschaft: beide verbunden, beide Seeds für den gemeinsamen Run bestätigt, beide ROM-Dateien vorhanden, keine Generierung aktiv. Während der Generierung grau; bei Fehler keine neue Bereitschaft melden.
+- Host/Gast synchronisieren Generierungsstatus über die bestehende Lobby-Schnittstelle. Bot unterstützt simulierten Spielschluss und Seed-Erstellung. Beide echten Manager aktualisieren.
 
 Update über den Manager. Beide echten Spieler sollten dieselbe Version verwenden.
 

@@ -166,6 +166,56 @@ class PresenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d,patch.object(engine,'save_parent',return_value=pathlib.Path(d)),patch.object(live,'RPC',return_value=R()),patch.object(live,'live_party',side_effect=ValueError('no team')):
             x=live.Reader().read({});self.assertTrue(x['active']);self.assertEqual(x['source'],'waiting')
 
+class LobbyStatusTests(unittest.TestCase):
+    def test_seed_green_only_for_both_players(self):
+        s=started()
+        s=core.presence(s,0,True,True,False,True)
+        self.assertFalse(core.seed_ready(s))
+        s=core.presence(s,1,True,True,False,False)
+        self.assertFalse(core.seed_ready(s))
+        self.assertEqual(core.seed_label(s,0),('Warte auf beide Seeds',False))
+        s=core.presence(s,1,True,True,False,True)
+        self.assertTrue(core.seed_ready(s));self.assertTrue(core.lobby_ready(s))
+        self.assertEqual(core.seed_label(s,0),('Seed bereit',True))
+        self.assertEqual(core.seed_label(s,1),('Seed bereit',True))
+        s=core.presence(s,0,True,False,True,True)
+        self.assertFalse(core.seed_ready(s));self.assertEqual(core.seed_label(s,0),('Seed wird erstellt',False));self.assertFalse(core.seed_label(s,1)[1])
+        s=core.presence(s,0,True,False,False,False)
+        self.assertFalse(core.seed_ready(s))
+    def test_host_new_run_requires_new_guest_seed(self):
+        s=started();s=core.presence(s,0,True,True,True,True);s=core.presence(s,1,True,True,False,True)
+        n=op(s,'seed',0,run_token=s['run_token']);self.assertEqual(n['run'],s['run']+1);self.assertEqual(n['generating'],[False,False]);self.assertEqual(n['seeded'],[True,False]);self.assertFalse(core.seed_ready(n))
+        n=core.presence(n,1,True,False,False,True);self.assertFalse(core.seed_ready(n))
+        n=op(n,'seed',1,run_token=n['run_token']);self.assertTrue(core.seed_ready(n))
+        self.assertFalse(core.lobby_ready(n))
+    def test_http_guest_generating_close_reopen_and_timeout(self):
+        srv=core.Server(('127.0.0.1',0),core.Handler);srv.token='test';srv.memory_state=core.presence(started(),0,True,True,False,True)
+        threading.Thread(target=srv.serve_forever,daemon=True).start()
+        def post(**fields):
+            data=dict(protocol=44,kind='presence',run_token=srv.get_state()['run_token'],connected=True,game=True,generating=False,seed_exists=True);data.update(fields)
+            req=urllib.request.Request(f'http://127.0.0.1:{srv.server_port}/state',headers={'Authorization':'test','Content-Type':'application/json'},data=json.dumps(data).encode())
+            with urllib.request.urlopen(req,timeout=2) as r:return json.load(r)
+        try:
+            self.assertTrue(core.lobby_ready(post()))
+            n=post(game=False,generating=True);self.assertFalse(n['game'][1]);self.assertTrue(n['generating'][1]);self.assertFalse(core.seed_ready(n))
+            self.assertFalse(core.seed_ready(post(game=False,seed_exists=False)))
+            n=post(game=False);self.assertTrue(core.seed_ready(n));self.assertFalse(core.lobby_ready(n))
+            self.assertTrue(core.lobby_ready(post()))
+            srv.expire_guest(srv.guest_seen+9);self.assertFalse(core.seed_ready(srv.get_state()))
+        finally:srv.shutdown();srv.server_close()
+    def test_rpc_probe_needs_no_save_path(self):
+        class R:
+            def select_y(self):pass
+            def close(self):pass
+        with patch.object(live,'RPC',return_value=R()):self.assertTrue(live.game_running())
+        with patch.object(live,'RPC',side_effect=OSError('closed')):self.assertFalse(live.game_running())
+    def test_invalid_save_path_does_not_hide_running_title(self):
+        class R:
+            def select_y(self):pass
+            def close(self):pass
+        with patch.object(live,'RPC',return_value=R()),patch.object(live,'live_party',return_value=sample()['mons']):
+            x=live.Reader().read({});self.assertTrue(x['active']);self.assertEqual(x['source'],'live')
+
 class GiftPairTests(unittest.TestCase):
     def test_decoded_origin(self):
         for loc,level,mem,expected in [(10,5,3,'starter'),(62,30,3,'gift'),(62,30,1,'wild'),(62,30,0,'unknown'),(12,5,1,'wild'),(22,10,3,'gift')]:
