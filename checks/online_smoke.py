@@ -4,10 +4,12 @@ from pathlib import Path
 import sys
 import tempfile
 import time
-from urllib.request import urlopen
+from urllib.request import Request, build_opener, ProxyHandler
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 import core
+from lobby_session import _NoRedirect
 from v5_runtime import Runtime, DEFAULT_RELAY
 
 def require(condition, label):
@@ -16,8 +18,15 @@ def require(condition, label):
     print("PASS:", label, flush=True)
 
 def health():
-    with urlopen(DEFAULT_RELAY + "/health", timeout=10) as response:
-        return json.load(response)
+    # Match the actual desktop client (no ambient proxy and explicit product UA).
+    request = Request(DEFAULT_RELAY + "/health", headers={"User-Agent":"SoulLinkManager/5.1", "Accept":"application/json", "Cache-Control":"no-store"})
+    try:
+        with build_opener(ProxyHandler({}), _NoRedirect()).open(request, timeout=10) as response:
+            return json.load(response)
+    except HTTPError as exc:
+        print("Health HTTP status:", exc.code, "server:", exc.headers.get("Server"), "cf-ray:", exc.headers.get("CF-Ray"), "mitigated:", exc.headers.get("cf-mitigated"), flush=True)
+        print("Public health response:", exc.read(800).decode("utf-8", "replace"), flush=True)
+        raise
 
 def stop_host(host):
     relay = host.online_relay
