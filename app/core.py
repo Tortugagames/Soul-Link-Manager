@@ -157,7 +157,10 @@ def snapshot(s,p,snap):
                 # Never override a manual catch, duplicate clause, failed catch or death.
                 if existing['status']!='Verloren' and (existing['status']!='Tot' or not existing['mons'][p]) and not ids[p] and (not existing['mons'][p] or existing['mons'][p].casefold()==name.casefold()):
                     existing['mons'][p]=name;ids[p]=ident;row=existing
-        if row is not None:row['mons'][p]=name
+        # A manual display-name correction preserves identity; replace it only
+        # when the actual game name/species changes (e.g. evolution).
+        if row is not None and (not previous or previous.get('name')!=name or previous.get('species')!=species):
+            row['mons'][p]=name
         ko_seen=bool(previous and (previous.get('ko_seen') or (previous.get('source')==source and previous.get('party') and previous.get('hp') not in (None,0) and hp==0 and party)))
         if row is not None and ko_seen and row['status'] not in ('Tot','Verloren'):row.update(status='Tot',cause='K. o. automatisch erkannt',death_player=p,death_time=time.time())
         obs[ident]={**m,'source':source,'ko_seen':ko_seen}
@@ -263,8 +266,11 @@ def apply(s, op):
         if row['status']=='Tot':raise ValueError('Todesfälle bleiben endgültig.')
         name=str(op['name']).strip()[:40]
         if not name:raise ValueError('Name fehlt')
+        if name==row['mons'][p]:return s
         row['mons'][p]=name
-        row.setdefault('ids',[None,None])[p]=None
+        # A display name is not a Pokémon identity. Only an explicit legacy
+        # failed encounter removes the assignment, never a name correction.
+        if name=='FEHLGESCHLAGEN':row.setdefault('ids',[None,None])[p]=None
         if name=='FEHLGESCHLAGEN' or 'FEHLGESCHLAGEN' in row['mons']:row['status']='Verloren'
         elif row['status']=='Verloren':row['status']='Box'
     elif kind == 'ready':

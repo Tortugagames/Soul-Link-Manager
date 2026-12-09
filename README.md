@@ -1,4 +1,4 @@
-# Soul Link Manager 4.5.1 – Spielstart & Animation
+# Soul Link Manager 4.5.2 – Spielstart & Animation
 
 Update über den Manager. Beide echten Spieler sollten dieselbe Version verwenden.
 
@@ -7,6 +7,7 @@ Update über den Manager. Beide echten Spieler sollten dieselbe Version verwende
 - Spiel starten öffnet die zuletzt erzeugte `RandomizedSeed.cxi` im konfigurierten Ausgabeordner, auch in der lokalen Bot-Testlobby. Fehlt sie, erscheint „Kein Seed vorhanden. Erstelle einen neuen im Randomizer.“ Start benötigt nur gültige Ausgabe-ROM und Azahar-Pfad; keine Spielstandänderung durch den Manager. Die separate isolierte Testinstallation bleibt geschützt.
 - Animierter Pokéball mit wechselnder Drehgeschwindigkeit und Windwellen während der Seed-Erstellung. Die Animation pausiert außerhalb des Randomizer-Tabs und endet bei Erfolg oder Fehler. Fortschrittsanzeige bleibt erhalten.
 - Seitenleiste und Inhaltsbereich scrollen nur bei tatsächlichem Überlauf; kein Verschieben leerer Bereiche, Rücksetzen auf den oberen Rand bei passendem Inhalt und Begrenzung beim Fensterwechsel. Lange Inhalte bleiben auch maximiert scrollbar.
+- Soul-Link-Namenskorrektur: unverändertes OK ist wirkungslos; Namensänderungen behalten Pokémon-ID, Sprite und K.-o.-Erkennung. Der Anzeigename wird bei tatsächlicher Entwicklung bzw. Namensänderung im Spiel aktualisiert. Der Korrekturdialog enthält keinen FEHLGESCHLAGEN-Hinweis mehr. Bereits zuvor gelöschte Zuordnungen lassen sich über Herkunft / Zuordnung wiederherstellen.
 
 ## Neu in 4.5.0
 

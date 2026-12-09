@@ -56,6 +56,17 @@ class StateTests(unittest.TestCase):
         s=started();s=snap(s,0,sample());s=snap(s,1,sample(id='b'*24,name='B',species=26));self.assertEqual(s['pairs'][0]['status'],'Team');s=snap(s,0,sample(hp=0));self.assertEqual(s['pairs'][0]['status'],'Tot');s=snap(s,0,sample(hp=10));self.assertEqual(s['pairs'][0]['status'],'Tot')
     def test_evolution(self):
         s=snap(started(),0,sample());s=snap(s,0,sample(species=26,name='Raichu'));self.assertEqual(len(s['pairs']),1);self.assertEqual(s['pairs'][0]['mons'][0],'Raichu')
+    def test_unchanged_correction_preserves_identity_and_revision(self):
+        s=snap(started(),0,sample());s=snap(s,1,sample(id='b'*24,name='B',species=26));n=op(s,'correct',0,index=0,name='Pikachu')
+        self.assertEqual(n,s);self.assertEqual(n['pairs'][0]['ids'][0],'a'*24)
+    def test_name_correction_preserves_sprite_and_ko_tracking(self):
+        s=snap(started(),0,sample());s=snap(s,1,sample(id='b'*24,name='B',species=26));s=op(s,'correct',0,index=0,name='Sparky')
+        self.assertEqual(s['pairs'][0]['ids'][0],'a'*24);self.assertEqual(s['observations'][0]['a'*24]['species'],25)
+        s=snap(s,0,sample(hp=8));self.assertEqual(s['pairs'][0]['mons'][0],'Sparky');self.assertEqual(s['pairs'][0]['status'],'Team')
+        s=snap(s,0,sample(hp=0));self.assertEqual(s['pairs'][0]['status'],'Tot');self.assertEqual(s['pairs'][0]['mons'][0],'Sparky')
+    def test_name_correction_still_updates_on_evolution(self):
+        s=snap(started(),0,sample());s=op(s,'correct',0,index=0,name='Sparky');s=snap(s,0,sample(species=26,name='Raichu'))
+        self.assertEqual(s['pairs'][0]['mons'][0],'Raichu');self.assertEqual(s['pairs'][0]['ids'][0],'a'*24)
     def test_source_change_not_death(self):
         s=snap(started(),0,sample());s=snap(s,0,sample(hp=0,source='save'));self.assertNotEqual(s['pairs'][0]['status'],'Tot')
     def test_missing_not_death(self):

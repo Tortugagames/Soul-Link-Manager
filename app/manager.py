@@ -1041,8 +1041,16 @@ class App:
         if row.get('status')=='Tot' and row.get('cause')=='K. o. automatisch erkannt' and row.get('death_player')==self.player:
             if DIALOG.askyesno('Fehlerkennung korrigieren','Nur zurücksetzen, wenn tatsächlich kein K. o. stattgefunden hat. Beide Pokémon sind danach wieder als Box eingetragen.',parent=self.root):self.act('correct_death',index=int(sel[0]))
             return
-        name=DIALOG.askstring('Korrektur','Pokémonname oder FEHLGESCHLAGEN:',initialvalue=row['mons'][self.player],parent=self.root)
-        if name:self.act('correct',index=int(sel[0]),name=name)
+        player=self.player;token=self.s['run_token'];area=row['area'];original=row['mons'][player];ident=row.get('ids',[None,None])[player]
+        name=DIALOG.askstring('Pokémonname korrigieren','Anzeigename des eigenen Pokémon:',initialvalue=original,parent=self.root)
+        if name is None:return
+        name=name.strip()[:40]
+        if not name or name==original:return
+        if name.upper()=='FEHLGESCHLAGEN':return self.announce('Bitte einen Pokémonnamen eingeben.')
+        if self.player!=player or self.s['run_token']!=token:return self.announce('Der Run hat sich geändert. Bitte erneut auswählen.')
+        index=next((i for i,x in enumerate(self.s['pairs']) if x['area']==area and x['mons'][player]==original and x.get('ids',[None,None])[player]==ident and core.visible_pair(x)),None)
+        if index is None:return self.announce('Das Paar hat sich geändert. Bitte erneut auswählen.')
+        self.act('correct',index=index,name=name)
     def assign_pair(self):
         # Also works without a selected complete pair; unresolved or one-sided entries are hidden.
         sel=self.pair_tree.selection();p=self.player;token=self.s['run_token']

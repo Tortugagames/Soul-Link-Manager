@@ -76,4 +76,13 @@ class LaunchAndScrollTests(unittest.TestCase):
         manager.App.scroll_pixels(c,1,-1000);c.yview_moveto.assert_called_with(0)
         c.winfo_height.return_value=900;manager.App.scroll_pixels(c,1,1000);c.yview_moveto.assert_called_with(0)
 
+class CorrectionInterfaceTests(unittest.TestCase):
+    def test_unchanged_name_does_not_send_operation(self):
+        s=core.fresh();s['pairs']=[dict(area='Starter',mons=['Pika','Botmon'],ids=['a'*24,'b'*24],status='Team')]
+        a=SimpleNamespace(s=s,player=0,pair_tree=Mock(),root=Mock(),act=Mock(),announce=Mock());a.pair_tree.selection.return_value=('0',)
+        with patch.object(manager.DIALOG,'askstring',return_value='Pika') as dialog:
+            manager.App.correct_pair(a);a.act.assert_not_called();self.assertNotIn('FEHLGESCHLAGEN',str(dialog.call_args))
+        with patch.object(manager.DIALOG,'askstring',return_value='Sparky'):
+            manager.App.correct_pair(a);a.act.assert_called_once_with('correct',index=0,name='Sparky')
+
 if __name__=='__main__':unittest.main()
