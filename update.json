@@ -1,7 +1,7 @@
 {
   "version": "5.0.0",
   "files": {
-    "manager.py": "cc7a5f4d488e7ac99f873db51ca6a3698fdcca61dd4fa79dc41cac6fd1149c0a",
+    "manager.py": "f4b0e054fd7587e9fe322b3ac2377b3b53e667657312dd53e236feb8fcfe4c4f",
     "core.py": "93efdce727dd0b0f29db401bcd6e6a848ab118b7dd0ee8cdc09ecc1a2a422a47",
     "engine.py": "f3c97cb02c3a38b7acf5f1ef7af179aa11e40638cd232ac28d00186bc128746a",
     "startsave.py": "c7c02936018f837714ec131c5dc972e671df6bdad19f7f989f11c60750df778c",
@@ -11,13 +11,13 @@
     "desktop.py": "faff4da5be9d5aea780d97b8fe58db814fa8d32b4be2aba3c4e5db7a53191ee8",
     "design.py": "601cbb3d103a52625e905c26bbada3d7560af5d95a08f435906c3026ee7728a6",
     "live.py": "2e4fca131648cc562dcf7fe777309481c8aeea9fc3fb1f1b25bf80c41f9705ec",
-    "lobbies.py": "1b5e53d9e8baa68537bed23297b1cad677a1009dc16af2bf4be89f8cba1e4e45",
-    "lobby_session.py": "97312485755d2746c902784e350d0631f334fc5a3a4dab799c5b187bad5fade4",
+    "lobbies.py": "7608fb282407fc704be35c8cc64a33b4da80fe5d61f4eef544cac35410de95c9",
+    "lobby_session.py": "73d4b9d5971f582beaff25a004b152e08dd1ff81823632c1fb7c944b2b5a8ea1",
     "game_profiles.py": "e80b9ac38a78cb29353acc3b5a09195c56236fbf524432d6a23a53b37e8292f6",
     "seed_transaction.py": "06090284293e34d1b799194a385ba9bf9990cdb093b746517582bc9355c3efd1",
     "seed_participant.py": "ffef35d846c078c29ecfca2098cf1b4c06e5e7372769dcdbff57a1792ef588ad",
     "v5_runtime.py": "4550468e745758bad2cf26d749586312d78024e2975b48a6d2020a38d9f2494c",
-    "v5_ui.py": "fd6142d557e1fdad95eaaa918d31d16668217e70185e565c81aa82f1ae5ef561",
+    "v5_ui.py": "593d6d8d6a858366130ce4ac7a07b99cc838ad66b32795e755fea6c7556ac890",
     "v5_simulator.py": "8b6f9e968ed611b35352d46c2afc82f104093f59340d8ca65f7a46fccda183f2"
   }
 }

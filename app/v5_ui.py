@@ -35,6 +35,8 @@ class V5LobbyMixin:
         except Exception as exc:
             self._v5_label(b, str(exc), 10, muted=True).pack(fill="x")
             return
+        if self.v5_runtime.store.list_errors:
+            self._v5_label(b, f"{len(self.v5_runtime.store.list_errors)} Lobby-Datei(en) konnten nicht gelesen werden. Sicherungen bleiben erhalten.", 10, muted=True, wraplength=620).pack(fill="x")
         for row in rows:
             lobby_id, state = row["id"], row["state"]
             role = "Du bist Host" if row["role"] == "host" else "Du bist Gast"
@@ -83,7 +85,7 @@ class V5LobbyMixin:
             self._v5_label(b, "Mitgliedschaft lokal gespeichert · neuer Lobby-Code nicht erforderlich.", 10, muted=True, wraplength=280).pack(fill="x", pady=6)
 
     def v5_create(self):
-        if localdata.PREVIEW or self.lobby_active() or self.busy or self.net_busy or self.update_busy:
+        if localdata.PREVIEW or self.lobby_active() or self.busy or self.net_busy or self.update_busy or self.bot_busy:
             return
         name = self._v5_dialog.askstring("Neue Lobby", "Name des gemeinsamen Playthroughs:", initialvalue="Pokémon Y – Soul Link", parent=self.root)
         if not name:
@@ -107,7 +109,7 @@ class V5LobbyMixin:
         return addr
 
     def v5_join_new(self):
-        if localdata.PREVIEW or self.lobby_active() or self.busy or self.net_busy or self.update_busy:
+        if localdata.PREVIEW or self.lobby_active() or self.busy or self.net_busy or self.update_busy or self.bot_busy:
             return
         try:
             endpoint = self.v5_endpoint()
@@ -121,7 +123,7 @@ class V5LobbyMixin:
             self.error("Lobby beitreten", exc)
 
     def v5_edit_address(self, lobby_id):
-        if self.lobby_active() or self.busy or self.net_busy or self.update_busy:
+        if self.lobby_active() or self.busy or self.net_busy or self.update_busy or self.bot_busy:
             return
         try:
             row = self.v5_runtime.record(lobby_id)
@@ -133,7 +135,7 @@ class V5LobbyMixin:
             self.error("Host-Adresse", exc)
 
     def v5_open(self, lobby_id, automatic=False):
-        if localdata.PREVIEW or self.lobby_active() or self.busy or self.net_busy or self.update_busy:
+        if localdata.PREVIEW or self.lobby_active() or self.busy or self.net_busy or self.update_busy or self.bot_busy:
             return
         try:
             row = self.v5_runtime.record(lobby_id)
@@ -172,7 +174,7 @@ class V5LobbyMixin:
                 self.v5_sim_start(automatic=True)
 
     def v5_connect(self, fn, automatic=False):
-        if self.net_busy or self.busy or self.lobby_active():
+        if self.net_busy or self.busy or self.bot_busy or self.lobby_active():
             return
         if not automatic:
             self.v5_runtime.clear_resume()
@@ -478,6 +480,9 @@ class V5LobbyMixin:
 
     def v5_launch(self):
         if self.busy or self.launch_busy or self.update_busy or self.v5_runtime.pending(self.v5_env):
+            return
+        if self.remote and not self.remote_connected:
+            self.announce("Bitte erst wieder mit dem Host verbinden.")
             return
         if self.v5_runtime.session and self.v5_runtime.session.deleted:
             return

@@ -536,7 +536,8 @@ class App(V5LobbyMixin,SimulatorMixin):
     def refresh_header(self):
         self.head_status.config(text=f'{"TEST · " if self.simulation else ""}Run {self.s["run"]}  ·  {self.local_name}' if self.lobby_active() else self.local_name)
         self.identity.config(text=f'{self.local_name} · Spieler {self.player+1}')
-        self.play_button.set_enabled(not self.busy and not self.launch_busy)
+        pending=(getattr(self,'v5_id',None) and self.v5_runtime.pending(self.v5_env)) or (getattr(self,'v5_sim',None) and self.v5_sim.session.pending())
+        self.play_button.set_enabled(not self.busy and not self.launch_busy and not pending)
         self.connection.config(text='TESTLOBBY · '+('Bot verbunden' if self.bot_connected else 'Bot getrennt') if self.simulation else ('Lobby verbunden' if self.remote_connected else 'Verbindung unterbrochen') if self.remote else 'Lobby aktiv · Host' if self.server else 'Keine aktive Lobby')
     def sync_local_identity(self):
         with core.LOCK:
@@ -583,11 +584,12 @@ class App(V5LobbyMixin,SimulatorMixin):
         f.bind('<Configure>',layout);layout()
     def build_overview(self):
         s=lobbies.fresh_view(self.s) if (getattr(self,'v5_id',None) or getattr(self,'v5_sim',None)) else self.s; team=sum(x['status']=='Team' for x in s['pairs']); deaths=sum(core.visible_pair(x,True) for x in s['pairs']); limit=6 if min(s['badges'])>=8 else 4
+        badge_known=[True,True] if not (getattr(self,'v5_id',None) or getattr(self,'v5_sim',None)) else [type((info or {}).get('badges')) is int for info in s['live']]
         label(self.content,'DEINE CHALLENGE',9,muted=True,bold=True).pack(fill='x',pady=(0,4)); label(self.content,f'Run #{s["run"]:02d}',26,bold=True).pack(fill='x',pady=(0,14))
-        self.metrics([('Orden',f'{min(8,min(s["badges"]))} / 8','Gemeinsam',None),('Level-Cap',str(core.CAPS[min(9,min(s["badges"]))]) if min(s['badges'])<10 else '–','Vereinbarte Regel',None),('Teampaare',f'{team} / {limit}','Dokumentiert',None),('Verlorene Paare',str(deaths),'Aktueller Run',C['danger'])])
+        self.metrics([('Orden',f'{min(8,min(s["badges"]))} / 8' if all(badge_known) else '– / 8','Gemeinsam',None),('Level-Cap',str(core.CAPS[min(9,min(s["badges"]))]) if all(badge_known) and min(s['badges'])<10 else '–','Vereinbarte Regel',None),('Teampaare',f'{team} / {limit}','Dokumentiert',None),('Verlorene Paare',str(deaths),'Aktueller Run',C['danger'])])
         b=self.section('Euer Fortschritt','Automatisch erkannt · bei Bedarf manuell ergänzen.')
         for i in range(2):
-            f=tk.Frame(b,bg=C['card']); f.pack(fill='x',pady=(5,8)); label(f,s['players'][i],12,bold=True).pack(side='left'); label(f,f'{s["badges"][i]} / 10 Meilensteine  ·  '+('Bereit' if s['ready'][i] else 'Nicht bereit'),10,muted=True).pack(side='right'); bar=tk.Canvas(b,bg=C['card'],height=12,highlightthickness=0); bar.pack(fill='x',pady=(0,8)); bar.bind('<Configure>',lambda e,n=s['badges'][i]:self.progress_segments(e.widget,n))
+            f=tk.Frame(b,bg=C['card']); f.pack(fill='x',pady=(5,8)); label(f,s['players'][i],12,bold=True).pack(side='left'); label(f,(f'{s["badges"][i]} / 10 Meilensteine' if badge_known[i] else 'Orden noch nicht eingelesen')+'  ·  '+('Bereit' if s['ready'][i] else 'Nicht bereit'),10,muted=True).pack(side='right'); bar=tk.Canvas(b,bg=C['card'],height=12,highlightthickness=0); bar.pack(fill='x',pady=(0,8)); bar.bind('<Configure>',lambda e,n=s['badges'][i] if badge_known[i] else 0:self.progress_segments(e.widget,n))
         self.actionrow(b,[('Fortschritt eintragen',self.progress,False),('Bereit umschalten',lambda:self.act('ready'),False)])
         self.elapsed=label(b,'',10,muted=True); self.elapsed.pack(fill='x',pady=(14,0)); self.tick_label()
     def progress_segments(self,canvas,value):
@@ -1208,7 +1210,7 @@ class App(V5LobbyMixin,SimulatorMixin):
         elif self.page in ('pairs','grave'):
             self.pair_tree.sync(n)
         elif self.page=='lobby' and (n['seeded']!=prev['seeded'] or n['run_token']!=prev['run_token'] or n['players']!=prev['players'] or n['connected']!=prev['connected'] or n['game']!=prev['game'] or n.get('generating')!=prev.get('generating') or n.get('seed_exists')!=prev.get('seed_exists')):self.show('lobby')
-        elif self.page in ('overview','stats','grave','live') and any(n.get(k)!=prev.get(k) for k in ('run','pairs','badges','players','ready','live') if self.page in ('stats','live') or k!='live'):
+        elif self.page in ('overview','stats','grave','live') and (any(n.get(k)!=prev.get(k) for k in ('run','pairs','badges','players','ready','live') if self.page in ('stats','live') or k!='live') or (self.page=='overview' and [(x or {}).get('badges') is not None for x in n['live']]!=[(x or {}).get('badges') is not None for x in prev['live']])):
             old=self.canvas.yview()[0]; self.show(self.page); self.root.update_idletasks(); self.canvas.yview_moveto(old)
         if self.simulation:self.refresh_bot_controls()
         if ready and n['run_token']==prev['run_token']:

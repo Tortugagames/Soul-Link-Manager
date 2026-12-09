@@ -138,6 +138,7 @@ def _validate(record, lobby_id):
 class LobbyStore:
     def __init__(self, root):
         self.root = Path(root)
+        self.list_errors = []
 
     def identity(self):
         with _LOCK:
@@ -202,6 +203,7 @@ class LobbyStore:
         return self.save(record)
 
     def list(self):
+        self.list_errors = []
         if not self.root.exists():
             return []
         rows = []
@@ -209,8 +211,9 @@ class LobbyStore:
             if folder.is_dir() and _ID.fullmatch(folder.name):
                 try:
                     rows.append(self.load(folder.name))
-                except (OSError, ValueError, KeyError, TypeError):
-                    # Never silently create a fresh replacement for damaged data.
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    if not (folder / "deleted.json").exists():
+                        self.list_errors.append((folder.name, str(exc)))
                     continue
         return sorted(rows, key=lambda x: x["updated"], reverse=True)
 

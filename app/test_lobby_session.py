@@ -134,3 +134,49 @@ class LobbyNetworkTests(unittest.TestCase):
             self.guest.load(self.record["id"])
         with self.assertRaises(FileNotFoundError):
             self.host.load(self.record["id"])
+
+    def test_uncertain_live_sample_clears_readiness_without_disconnect(self):
+        self.session.presence(0, True, True, seed_exists=True)
+        self.client.heartbeat(game=True, seed_exists=True)
+        self.host_action("snapshot", snapshot=snap(mon("a"*24, "Host")))
+        self.client.heartbeat(game=True, seed_exists=True)
+        self.client.action("snapshot", snapshot=snap(mon("b"*24, "Guest")))
+        self.assertTrue(self.session.ready())
+        self.client.heartbeat(game=True, seed_exists=True, fresh=False)
+        self.assertEqual(self.session.state["connected"], [True, True])
+        self.assertEqual(self.session.state["game"], [True, True])
+        self.assertIsNone(self.session.state["live"][1])
+        self.assertFalse(self.session.ready())
+        self.assertEqual(len(self.session.state["pairs"]), 1)
+        self.client.heartbeat(game=True, seed_exists=True, fresh=True)
+        self.client.action("snapshot", snapshot=snap(mon("b"*24, "Guest")))
+        self.assertTrue(self.session.ready())
+
+    def test_offline_deleted_guest_can_receive_notice_from_next_lobby(self):
+        old = self.record["id"]
+        self.client.heartbeat(connected=False)
+        self.session.delete()
+        self.stop_server()
+        self.record = self.host.create("Next", core.fresh())
+        self.start_server()
+        guest = LobbyClient(self.guest, self.endpoint)
+        with self.assertRaises(FileNotFoundError):
+            guest.connect("Guest", lobby_id=old)
+        with self.assertRaises(FileNotFoundError):
+            self.guest.load(old)
+        self.assertEqual(self.session.state["connected"], [True, False])
+
+    def test_changed_run_reconnect_does_not_claim_old_seed_or_game(self):
+        old = self.client.latest["state"]["run_token"]
+        job = self.session.begin_seed()["seed_job"]
+        for p in (0, 1):
+            self.session.report_seed(p, job["id"], "prepared")
+        for p in (0, 1):
+            self.session.report_seed(p, job["id"], "installed")
+        self.stop_server()
+        self.start_server()
+        self.client.endpoint = self.endpoint
+        env = self.client.heartbeat(game=True, seed_exists=True, fresh=True)
+        self.assertNotEqual(env["state"]["run_token"], old)
+        self.assertFalse(env["state"]["game"][1])
+        self.assertFalse(env["state"]["seed_exists"][1])

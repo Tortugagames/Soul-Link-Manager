@@ -131,7 +131,8 @@ class LobbySession:
                 # monotonic maximum from a previous session or restored save.
                 badges = n["live"][player].get("badges")
                 if type(badges) is int and 0 <= badges <= 8:
-                    n["badges"][player] = badges
+                    previous = self.state["badges"][player]
+                    n["badges"][player] = previous if badges == 8 and previous in (9, 10) else badges
             if n != self.state:
                 self._publish(n)
             return self._envelope()
@@ -384,7 +385,10 @@ class LobbyClient:
             if not connected:
                 raise
             # Rejoin only for presence; never silently replay a mutating action.
+            previous_token = self.latest["state"]["run_token"]
             self.connect(self.name, lobby_id=self.lobby_id)
+            if self.latest["state"]["run_token"] != previous_token:
+                game, generating, seed_exists = False, False, False
             return self._request("heartbeat", run_token=self.latest["state"]["run_token"],
                                  connected=connected, game=game, generating=generating, seed_exists=seed_exists, fresh=False)
 

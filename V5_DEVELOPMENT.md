@@ -39,3 +39,6 @@ Box inventory follows last valid in-game save, not arbitrary memory reads. The h
 
 ## Simulator integration
 - The developer tab now uses a persistent synthetic V5 host and bot with separate local data roots. It supports both players' game lifecycles, evolution, KO, shared seed phases, simulated failures, restart and deletion. It cannot change a real ROM or save. The simulator also has an update resume marker.
+
+## Final candidate checks
+- Added test of actual Windows Tk construction and simulation/lobby navigation, offline deletion across hosted sessions, uncertain live sample invalidation, and changed-run reconnect. Display unknown badge counts instead of stale values. Real two-PC Azahar/ROM verification remains the final manual acceptance gate.
