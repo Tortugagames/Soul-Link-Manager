@@ -1,0 +1,22 @@
+name: Evolution regression tests (Windows)
+on:
+  push:
+    branches: ['test/v4.6.3-evolution']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check manifest
+        shell: pwsh
+        run: |
+          python build_manifest.py
+          git diff --exit-code -- update.json
+      - name: Run regression suite
+        run: python -m unittest discover -s app -v
