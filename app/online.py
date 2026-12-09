@@ -78,6 +78,15 @@ def response_aad(room, box):
     return ('SLM51:' + room + ':response:' + hashlib.sha256(box.encode('ascii')).hexdigest()).encode('ascii')
 
 
+def deletion_aad(room):
+    return ('SLM51:' + room + ':deleted').encode('ascii')
+
+
+def deletion_box(row):
+    value = {'protocol': PROTOCOL, 'id': row['id'], 'owner': row['owner'], 'deleted': True}
+    return online_crypto.seal(payload_key(row['id'], row['invite']), encode(value), deletion_aad(row['id']))
+
+
 class RelayTransport:
     def __init__(self, url, lobby_id):
         self.url = origin(url)
@@ -132,7 +141,12 @@ class OnlineClient(LobbyClient):
     def _call(self, **payload):
         message = encode({"ts": int(time.time()), "payload": dict(protocol=PROTOCOL, **payload)})
         box = online_crypto.seal(self.payload_key, message, request_aad(self.room_id))
-        reply = self.transport.post("guest", self.key, {"box": box})
+        reply = self.transport.post("guest", self.key, {"box": box}, timeout=5 if payload.get("kind")=="heartbeat" and payload.get("connected") is False else 16)
+        if isinstance(reply.get("deleted_box"), str):
+            value = json.loads(online_crypto.unseal(self.payload_key, reply["deleted_box"], deletion_aad(self.room_id)))
+            if not isinstance(value, dict) or value.get("protocol") != PROTOCOL or value.get("id") != self.room_id or value.get("deleted") is not True:
+                raise ValueError("Ungültige Online-Löschmeldung.")
+            return value
         if not isinstance(reply.get("box"), str):
             raise OSError("Online-Relay hat keine verschlüsselte Host-Antwort erhalten.")
         result = json.loads(online_crypto.unseal(self.payload_key, reply["box"], response_aad(self.room_id, box)))

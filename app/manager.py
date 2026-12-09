@@ -391,7 +391,9 @@ class App(V5LobbyMixin,SimulatorMixin):
             self.update_timer=self.root.after(800,self.update_tick);self.root.after(1000,self.setup_shortcut)
         else:self.update_ui('Isolierter V4.4-Test','Testversion',False)
         self.root.after(1200,self.live_tick)
-        if not localdata.PREVIEW:self.root.after(500,self.v5_resume_update)
+        if not localdata.PREVIEW:
+            self.root.after(500,self.v5_resume_update)
+            self.root.after(2000,self.v51_retry_deleted)
     def apply_styles(self):
         style=ttk.Style(self.root); style.theme_use('clam'); style.configure('Treeview',background=C['card'],fieldbackground=C['card'],foreground=C['text'],rowheight=34,borderwidth=0,font=F()); style.configure('Treeview.Heading',background=C['raised'],foreground=C['text'],relief='flat',font=F(10,'bold')); style.map('Treeview',background=[('selected',C['soft'])],foreground=[('selected',C['text'])]); style.configure('TCombobox',fieldbackground=C['raised'],background=C['raised'],foreground=C['text'],arrowcolor=C['text'],padding=6); style.map('TCombobox',fieldbackground=[('readonly',C['raised'])],foreground=[('readonly',C['text'])]); style.configure('Vertical.TScrollbar',background=C['raised'],troughcolor=C['bg'],bordercolor=C['bg'],arrowcolor=C['muted']); style.configure('Horizontal.TScrollbar',background=C['raised'],troughcolor=C['bg']); style.configure('TProgressbar',background=C['red'],troughcolor=C['raised'],bordercolor=C['card'],lightcolor=C['red'],darkcolor=C['red'])
 

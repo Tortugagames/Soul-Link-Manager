@@ -29,10 +29,24 @@ class V5LobbyMixin:
         self.v5_resume_enabled = True
         self.v51_poll_after = 0
         self.v51_poll_delay = 1
+        self.v51_delete_busy = False
+
+    def v51_retry_deleted(self):
+        self.root.after(60000, self.v51_retry_deleted)
+        if localdata.PREVIEW or self.update_busy or self.v51_delete_busy: return
+        self.v51_delete_busy = True
+        def done(ok):
+            self.v51_delete_busy = False
+            if not ok: self.announce("Online-Löschmeldung noch nicht bestätigt; wird erneut versucht.")
+        def fail(exc):
+            self.v51_delete_busy = False
+            self.announce("Online-Löschmeldung noch ausstehend.")
+        self.worker(self.v5_runtime.flush_online_deletions, done, fail)
 
     def v5_build_list(self):
         b = self.section("Gemeinsame Lobby", "Ein Playthrough bleibt gespeichert, auch wenn beide Manager geschlossen werden.")
         self.actionrow(b, [("Online-Lobby erstellen", lambda: self.v5_create(online_mode=True), True), ("Lobby beitreten", self.join, False), ("LAN-Lobby erstellen", lambda: self.v5_create(online_mode=False), False)])
+        self._v5_button(b, "Online-Relay einstellen", self.v51_edit_relay).pack(fill="x", pady=4)
         try:
             rows = self.v5_runtime.list()
         except Exception as exc:
@@ -49,6 +63,7 @@ class V5LobbyMixin:
             items = [("Fortsetzen" if row["role"] == "host" else "Verbinden", lambda i=lobby_id: self.v5_open(i), True)]
             if row["role"] == "host":
                 items.append(("Online öffnen", lambda i=lobby_id: self.v5_open_online(i), False))
+                if self.v5_runtime.relay_for(lobby_id): items.append(("Online-Adresse wechseln", lambda i=lobby_id: self.v51_change_lobby_relay(i), False))
                 items.append(("Über LAN öffnen", lambda i=lobby_id: self.v5_open(i, online_url=""), False))
                 items.append(("Lobby löschen", lambda i=lobby_id: self.v5_delete(i), False))
             else:
@@ -89,12 +104,24 @@ class V5LobbyMixin:
         else:
             self._v5_label(b, "Mitgliedschaft lokal gespeichert · neuer Lobby-Code nicht erforderlich.", 10, muted=True, wraplength=280).pack(fill="x", pady=6)
 
+    def v51_edit_relay(self):
+        try:
+            value = self._v5_dialog.askstring("Online-Relay", "HTTPS-Adresse des bereitgestellten kostenlosen Relays:", initialvalue=self.v5_runtime.relay_setting(), parent=self.root)
+            if value: self.v5_runtime.set_relay_setting(value.strip()); self.announce("Relay-Adresse gespeichert.")
+        except Exception as exc: self.error("Online-Relay", exc)
+
     def v5_relay_origin(self):
         configured = self.v5_runtime.relay_setting()
         if configured:
             return configured
         value = self._v5_dialog.askstring("Kostenloses Online-Relay", "Einmalig die bereitgestellte workers.dev HTTPS-Adresse eingeben. Keine Zugangsdaten oder API-Schlüssel.", parent=self.root)
         return self.v5_runtime.set_relay_setting(value.strip()) if value else None
+
+    def v51_change_lobby_relay(self, lobby_id):
+        try:
+            url = self._v5_dialog.askstring("Online-Adresse wechseln", "Neue Relay-Adresse (der Gast erhält einen neuen Verbindungscode):", initialvalue=self.v5_runtime.relay_for(lobby_id), parent=self.root)
+            if url: self.v5_open(lobby_id, online_url=online.origin(url.strip()))
+        except Exception as exc: self.error("Online-Relay", exc)
 
     def v5_open_online(self, lobby_id):
         try:
@@ -580,13 +607,14 @@ class V5LobbyMixin:
             return
         if not self._v5_dialog.askyesno("Lobby löschen", "Lobby und Run-Daten dauerhaft löschen? ROM und Spielstand bleiben als lokale Sicherheitskopie erhalten.", parent=self.root):
             return
-        try:
-            self.v5_runtime.delete(lobby_id)
+        self.net_busy = True
+        def done(confirmed):
+            self.net_busy = False
+            self.show("lobby")
+            self.announce("Lobby gelöscht · Gast wird beim nächsten Kontakt informiert." if confirmed else "Lobby lokal gelöscht · Online-Löschmeldung wird erneut versucht.")
             if self.v5_id == lobby_id:
-                self.show("lobby")
-                self.announce("Lobby gelöscht · Gast wird beim nächsten Kontakt informiert.")
                 self.root.after(5000, lambda: self.v5_disconnect() if self.v5_id == lobby_id else None)
-            else:
-                self.show("lobby")
-        except Exception as exc:
+        def fail(exc):
+            self.net_busy = False
             self.error("Lobby löschen", exc)
+        self.worker(lambda: self.v5_runtime.delete(lobby_id), done, fail)

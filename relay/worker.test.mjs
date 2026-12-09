@@ -36,4 +36,10 @@ test("routing, opaque payload, authentication and eviction",async()=>{
   room=new Room(context(storage),{});
   assert.equal((await worker.fetch(req("register",guest,{guest_key:guest}),env)).status,403);
   assert.equal((await worker.fetch(req("register",host,{guest_key:guest}),env)).status,200);
+  assert.equal((await worker.fetch(req("delete",guest,{box:"abc="}),env)).status,403);
+  assert.equal((await worker.fetch(req("delete",host,{box:"xyz="}),env)).status,200);
+  room=new Room(context(storage),{});
+  const notice=await (await worker.fetch(req("guest",guest,{box:"abc="}),env)).json();
+  assert.deepEqual(notice,{deleted_box:"xyz="});
+  assert.equal((await worker.fetch(req("register",host,{guest_key:guest}),env)).status,409);
 });

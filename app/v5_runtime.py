@@ -26,6 +26,7 @@ class Runtime:
         self.client = None
         self.thread = None
         self.online_relay = None
+        self.online_delete_lock = threading.RLock()
 
     def relay_setting(self):
         path = self.root / 'relay-origin.json'
@@ -36,9 +37,13 @@ class Runtime:
         _write(self.root / 'relay-origin.json', {'url':url})
         return url
 
+    def relay_info(self, lobby_id):
+        path = self.root / checked_id(lobby_id) / "online.json"
+        return _read(path) if path.exists() else {}
+
     def relay_for(self, lobby_id):
-        path = self.root / checked_id(lobby_id) / 'online.json'
-        return online.origin(_read(path)['url']) if path.exists() else ''
+        row = self.relay_info(lobby_id)
+        return online.origin(row["url"]) if row.get("enabled", True) and row.get("url") else ""
 
     def record(self, lobby_id):
         return self.store.load(lobby_id)
@@ -87,9 +92,12 @@ class Runtime:
                     rev=state["rev"], run_token=state["run_token"]))
             if relay:
                 relay.start()
-                _write(self.root / checked_id(lobby_id) / "online.json", {"url": url})
+                previous = self.relay_info(lobby_id)
+                origins = list(dict.fromkeys([*previous.get("origins", []), *([previous["url"]] if previous.get("url") else []), url]))
+                _write(self.root / checked_id(lobby_id) / "online.json", {"url": url, "enabled": True, "origins": origins})
             elif online_url == "":
-                (self.root / checked_id(lobby_id) / "online.json").unlink(missing_ok=True)
+                previous = self.relay_info(lobby_id)
+                if previous: _write(self.root / checked_id(lobby_id) / "online.json", {**previous, "enabled": False})
             thread = threading.Thread(target=server.serve_forever,
                 kwargs={"poll_interval": .1}, daemon=True)
             thread.start()
@@ -134,12 +142,52 @@ class Runtime:
         job = (envelope or {}).get("seed_job")
         return bool(job and job["phase"] not in TERMINAL)
 
+    def flush_online_deletions(self, lobby_id=None):
+        """Retry encrypted notices without recreating a deleted local lobby."""
+        with self.online_delete_lock:
+            paths = [self.root / checked_id(lobby_id) / "online-delete.json"] if lobby_id else list(self.root.glob("*/online-delete.json"))
+            complete = True
+            for path in paths:
+                if not path.is_file() or not (path.parent / "deleted.json").is_file():
+                    continue
+                try:
+                    record = _read(path)
+                    ident = checked_id(path.parent.name)
+                    if record["id"] != ident: raise ValueError("Löschmeldung passt nicht zur Lobby.")
+                    remaining = []
+                    for url in record["origins"]:
+                        try:
+                            result = online.RelayTransport(url, ident).post("delete", online.host_key(self.store.identity(), ident), {"box": record["box"]}, timeout=6)
+                            if result.get("ok") is not True: raise OSError("Löschmeldung nicht bestätigt.")
+                        except (OSError, ValueError, KeyError, TypeError):
+                            remaining.append(url)
+                    if remaining:
+                        _write(path, {**record, "origins": remaining})
+                        complete = False
+                    else:
+                        path.unlink(missing_ok=True)
+                except (OSError, ValueError, KeyError, TypeError):
+                    complete = False
+            return complete
+
     def delete(self, lobby_id):
-        if self.session and self.session.record["id"] == lobby_id:
-            self.session.delete()
-        else:
+        with self.online_delete_lock:
             row = self.record(lobby_id)
+            if row["role"] != "host":
+                raise PermissionError("Nur der Lobby-Ersteller darf löschen.")
             if self.pending(row):
                 raise ValueError("Seed-Auftrag zuerst sicher abschließen.")
-            self.store.delete(lobby_id)
-        self.clear_resume(lobby_id)
+            info = self.relay_info(lobby_id)
+            origins = list(dict.fromkeys([*info.get("origins", []), *([info["url"]] if info.get("url") else [])]))
+            if origins:
+                for url in origins: online.origin(url)
+                # Store the encrypted notice BEFORE irreversible local deletion;
+                # flush only once the local deletion tombstone exists.
+                _write(self.root / checked_id(lobby_id) / "online-delete.json",
+                       {"id": lobby_id, "origins": origins, "box": online.deletion_box(row)})
+            if self.session and self.session.record["id"] == lobby_id:
+                self.session.delete()
+            else:
+                self.store.delete(lobby_id)
+            self.clear_resume(lobby_id)
+            return self.flush_online_deletions(lobby_id)

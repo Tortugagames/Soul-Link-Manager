@@ -3,11 +3,15 @@
 ## Design
 - HTTPS relay through Cloudflare Workers Free / SQLite-backed Durable Objects; no paid services or API subscriptions. No port forward, VPN, external player application or Python dependency. Online encryption uses the built-in Windows CNG API.
 - This is a relayed connection, not direct P2P. Payloads are end-to-end encrypted with Windows CNG AES-256-GCM, using an independent key derived from the high-entropy private invitation. HTTPS is also mandatory. The relay sees room identifiers, timing, sizes and transport credentials, not the inner lobby payload. No ROM/save upload. Only encrypted messages for the existing lobby protocol pass through the relay.
-- Relay persists only two credential digests per room, not game state. Host remains authoritative, local lobby membership/run files are unchanged. Room routing uses an unguessable lobby ID and distinct host/guest capabilities. Invite codes are private and contain a relay address and invitation capability.
+- Relay persists credential digests and, after host deletion, an encrypted permanent tombstone, not game state. Host remains authoritative, local lobby membership/run files are unchanged. Room routing uses an unguessable lobby ID and distinct host/guest capabilities. Invite codes are private and contain a relay address and invitation capability.
 - The provider has a 100,000 request/day free limit and 13,000 GB-s/day Durable Object duration limit; keep the account on Free. Operations fail at quota rather than incur charges. Availability and free quotas are not guaranteed forever. No automatic paid fallback.
 - Deployment is not yet performed; repository code alone does not create an internet endpoint.
 
 ## One-time deployment (owner only)
+
+Browser-only option: Cloudflare Dashboard → Workers & Pages → Create application → import existing GitHub repository Tortugagames/Soul-Link-Manager. Choose production branch develop/v5.1-online, root directory relay, Worker name soul-link-relay, empty build command, deploy command npx wrangler deploy. Choose Workers Free only and disable unnecessary preview builds. Check the generated workers.dev address and /health. No Node installation needed on the player PCs.
+
+CLI alternative:
 1. Create a Cloudflare account on the **Workers Free** plan. Do not select paid plans or enable paid services.
 2. In the repository's relay/ folder, use Node/npm and run npx wrangler deploy, authenticate in the browser, and choose a free workers.dev subdomain. No custom domain needed. This is a developer-only deployment step, not required on player PCs.
 3. Check https://<worker>.<subdomain>.workers.dev/health returns the service marker.
@@ -20,3 +24,5 @@
 
 ## Test candidate
 - Windows native AES-GCM known-answer vector, ciphertext tampering, two-player encrypted relay mock, persisted code/reconnect, no LAN exposure on failed setup, replay, Node relay routing/credential persistence, actual V4.6.3 and V5.0.0 updater migration checks added. CI results must be verified; no real public endpoint tested yet.
+
+- Online deletion notices survive an offline guest and relay outage; the host retains a local retry journal until the encrypted tombstone is acknowledged. Old relay origins are retained for deletion notices even if a lobby switches back to LAN.

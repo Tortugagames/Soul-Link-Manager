@@ -30,7 +30,7 @@ export default {
   async fetch(req,env) {
     const path=new URL(req.url).pathname;
     if(req.method==="GET"&&path==="/health")return json({service:"soul-link-relay",protocol:1});
-    const m=/^\/v1\/([0-9a-f]{32})\/(register|host|guest)$/.exec(path);
+    const m=/^\/v1\/([0-9a-f]{32})\/(register|host|guest|delete)$/.exec(path);
     if(!m||req.method!=="POST")return json({error:"not found"},404);
     return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(req);
   }
@@ -38,8 +38,8 @@ export default {
 export class Room extends DurableObject {
   constructor(ctx,env) {
     super(ctx,env);this.host=null;this.guest=null;this.last=0;this.pending=null;this.polling=false;
-    this.ctx=ctx;
-    ctx.blockConcurrencyWhile(async()=>{const auth=await ctx.storage.get("auth");if(auth){this.host=auth.host;this.guest=auth.guest;}});
+    this.roomContext=ctx;this.deleted=null;
+    ctx.blockConcurrencyWhile(async()=>{const auth=await ctx.storage.get("auth");if(auth){this.host=auth.host;this.guest=auth.guest;}this.deleted=await ctx.storage.get("deleted")||null;});
   }
   async fetch(req) {
     const path=new URL(req.url).pathname.split("/").pop();
@@ -48,16 +48,26 @@ export class Room extends DurableObject {
     let data;try{data=await body(req);}catch{return json({error:"invalid request"},400);}
     const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join("");
     const fingerprint=await digest(key);
+    if(path==="delete"){
+      if(!this.host||!equal(this.host,fingerprint))return json({error:"unauthorized"},403);
+      if(typeof data.box!=="string"||data.box.length>4096||!/^[A-Za-z0-9_=-]+$/.test(data.box))return json({error:"invalid notice"},400);
+      await this.roomContext.blockConcurrencyWhile(async()=>{
+        if(!this.deleted){await this.roomContext.storage.put("deleted",data.box);this.deleted=data.box;}
+        if(this.pending&&!this.pending.answer)this.pending.answer={id:this.pending.id,deleted_box:this.deleted};
+      });
+      return json({ok:true});
+    }
     if(path==="register"||path==="host"){
       if(!HEX.test(data.guest_key))return json({error:"invalid key"},400);
       const guestFingerprint=await digest(data.guest_key);
       // Initial enrollment is atomic; subsequent object evictions retain only credential digests.
-      const allowed=await this.ctx.blockConcurrencyWhile(async()=>{
+      const allowed=await this.roomContext.blockConcurrencyWhile(async()=>{
         if(this.host)return equal(this.host,fingerprint)&&equal(this.guest,guestFingerprint);
         await this.ctx.storage.put("auth",{host:fingerprint,guest:guestFingerprint});
         this.host=fingerprint;this.guest=guestFingerprint;return true;
       });
       if(!allowed)return json({error:"unauthorized"},403);
+      if(this.deleted)return json({error:"deleted"},409);
       this.last=Date.now();
       if(path==="register")return json({ok:true});
       if(this.polling)return json({error:"host busy"},409);
@@ -79,6 +89,7 @@ export class Room extends DurableObject {
       }finally{this.polling=false;this.last=Date.now();}
     }
     if(path!=="guest"||!this.guest||!equal(this.guest,fingerprint))return json({error:"host unavailable"},403);
+    if(this.deleted)return json({deleted_box:this.deleted});
     if(Date.now()-this.last>20000)return json({error:"host offline"},409);
     if(this.pending)return json({error:"request in flight"},409);
     if(typeof data.box!=="string"||data.box.length>MAX-256||!/^[A-Za-z0-9_=-]+$/.test(data.box))return json({error:"invalid encrypted payload"},400);

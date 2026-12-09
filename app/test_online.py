@@ -61,11 +61,16 @@ class Broker:
         self.pending = None
         self.messages = []
         self.up = True
+        self.deleted = None
 
     def post(self, route, key, payload, timeout=16):
         with self.cv:
             if not self.up:
                 raise OSError("relay offline")
+            if route == "delete":
+                if key != self.host: raise ValueError("wrong host")
+                self.deleted = payload["box"]
+                return {"ok": True}
             if route in ("register", "host"):
                 if self.host and self.host != key:
                     raise ValueError("wrong host")
@@ -83,6 +88,7 @@ class Broker:
                 return {"request": None}
             if key != self.guest:
                 raise ValueError("wrong guest")
+            if self.deleted: return {"deleted_box": self.deleted}
             if self.pending:
                 raise OSError("busy")
             self.messages.append(payload)
@@ -161,3 +167,17 @@ class OnlineRuntimeTests(unittest.TestCase):
         tampered = base64.urlsafe_b64encode(raw).decode()
         relay.handle({"id":"a"*32, "payload":{"box":tampered}})
         self.assertEqual(self.host.session.state["rev"], old)
+
+    def test_offline_guest_deletion_and_retry_after_relay_outage(self):
+        self.host.host(self.record["id"], "Host", online_url=self.URL)
+        code = self.host.server.token
+        self.guest.join(code, "Guest")
+        self.guest.close()
+        self.host.close()
+        self.broker.up = False
+        self.assertFalse(self.host.delete(self.record["id"]))
+        with self.assertRaises(FileNotFoundError): self.host.record(self.record["id"])
+        self.broker.up = True
+        self.assertTrue(self.host.flush_online_deletions())
+        with self.assertRaises(FileNotFoundError): self.guest.join(code,"Guest",lobby_id=self.record["id"])
+        with self.assertRaises(FileNotFoundError): self.guest.record(self.record["id"])
