@@ -1,4 +1,11 @@
-# Soul Link Manager 4.5.5 – Bot-Simulation & LED-Toast
+# Soul Link Manager 4.5.6 – Echter Seed-Wechsel in der Testlobby
+
+## Neu in 4.5.6
+
+- In der lokalen Bot-Testlobby kann der Host den echten Randomizer benutzen. Bestätigter Erfolg ersetzt die normale Ausgabe-ROM und setzt den echten Pokémon-Y-Spielstand wie bisher zurück (Startvorlage und Superbonbons optional); Azahar muss dabei geschlossen sein. Die getrennte DEV_PREVIEW-Installation bleibt geschützt.
+- Erst nach erfolgreicher Generierung wechselt der Test-Run, leert die bisherigen Pokémon, Paare, Orden und Live-Daten und startet das Live-Lesen wieder. Eine verbundene Bot-Instanz erhält automatisch nach kurzer simulierter Erstellung ihren Seed für den neuen Run; Bot-Spiel anschließend separat starten. Bei getrenntem Bot startet seine Seed-Erstellung beim Verbinden. Keine zweite echte ROM.
+- Echte Seed-Erstellungen werden auch im lokalen Run-Zähler nach der bestehenden Erstseed-/Run-Wechsel-Logik berücksichtigt. Bot-Ereignisse und rein simulierte Run-Wechsel bleiben ausschließlich im Arbeitsspeicher. Die neue ROM und der zurückgesetzte Spielstand bleiben beim Verlassen der Testlobby bestehen.
+- Der bisherige Updater und das V4.5-Design bleiben unverändert.
 
 ## Neu in 4.5.5
 
@@ -55,7 +62,7 @@ Update über den Manager. Beide echten Spieler sollten dieselbe Version verwende
 
 - Einstellungen → Allgemein: lokaler Spielername, automatische Synchronisation beim Beitritt und nach einer Namensänderung. Host ist immer Spieler 1, Gast immer Spieler 2.
 - Einstellungen → Entwickler: lokale Testlobby starten, Bot verbinden und Bot-Seed bestätigen. Fang, Level, Entwicklung, Team/Box, Orden, K. o. und Host-Runwechsel simulieren. Der Bot benutzt dieselbe HTTP-Schnittstelle wie ein Gast (Loopback, zufälliger Port). Trennen simuliert das Ausbleiben weiterer Bot-Anfragen.
-- Testdaten liegen ausschließlich im Arbeitsspeicher. Echte ROM, Spielstand, Vorlage und Tracker werden nicht verändert. Echter Live-Tracker kann während des Tests Spielerdaten lesen; nach einem simulierten Host-Runwechsel werden alte Spieldaten nicht erneut eingelesen. Beenden der Testlobby stellt den echten Run wieder her.
+- Rein simulierte Testdaten liegen ausschließlich im Arbeitsspeicher. Seit 4.5.6 ist zusätzlich ein ausdrücklich bestätigter echter Seed-Wechsel möglich (siehe oben). Echter Live-Tracker kann während des Tests Spielerdaten lesen; nach einem simulierten Host-Runwechsel werden alte Spieldaten nicht erneut eingelesen. Beenden der Testlobby stellt den echten Run wieder her.
 - Soul-Link-Liste mit separaten Sprites für beide Pokémon, sofern eine Art-ID bekannt ist. Manuelle Einträge ohne eindeutige Art-ID haben einen Platzhalter; Sprites benötigen beim ersten Laden eine Internetverbindung.
 
 ## Azahar

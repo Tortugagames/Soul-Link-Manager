@@ -133,4 +133,52 @@ class BotFeedbackTests(unittest.TestCase):
     def test_neon_color_mix_endpoints(self):
         self.assertEqual(manager.NeonToast.mix('#171719','#ce3655',0),'#171719');self.assertEqual(manager.NeonToast.mix('#171719','#ce3655',1),'#ce3655')
 
+class RealBotSeedTests(unittest.TestCase):
+    def make_app(self, connected=True):
+        import threading, copy
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup);root=pathlib.Path(temp.name)
+        state=core.fresh(4);state['players']=['Host','Bot'];state['seeded']=[True,True];state['seed_exists']=[True,True];state['connected']=[True,connected];state['game']=[True,connected];state['badges']=[2,2];state['pairs']=[dict(area='Route 2',mons=['A','B'],status='Tot',ids=[None,None])]
+        real=core.fresh(9);real['players']=['Host','Partner'];real['seeded']=[True,True];real['pairs']=[dict(area='Old',mons=['A','B'],status='Team')]
+        for name,value in [('STATE',real),('DATA',root/'tracker.json')]:
+            patcher=patch.object(core,name,value);patcher.start();self.addCleanup(patcher.stop)
+        server=core.Server(('127.0.0.1',0),core.Handler);server.token='test';server.memory_state=copy.deepcopy(state)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start();self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
+        (root/manager.engine.DEST).write_bytes(b'fake old seed')
+        a=SimpleNamespace(simulation=True,server=server,remote=None,player=0,s=copy.deepcopy(state),local_name='Host',busy=False,net_busy=False,launch_busy=False,pending_seed=None,config_confirmed=True,seed_generating=False,seed_failed=False,bot_busy=False,bot_connected=connected,bot_game_active=connected,bot_generating=False,bot_seed_job=None,bot_auto_seed_token=None,bot_saved=(state['run_token'],{'mons':[]}),sim_pause_live=True,game_active=True,update_busy=False,setup_dirty=False,page='randomizer',cfg={'output':str(root),'auto_launch':False},root=Mock(),worker=Mock(),save_setup=Mock(return_value=True),play_button=Mock(),gen_button=Mock(),set_job=Mock(),refresh_template_controls=Mock(),sync_seed_spinner=Mock(),refresh_header=Mock(),refresh_bot_controls=Mock(),announce=Mock(),bot_feedback=Mock(),error=Mock(),start_seed=Mock())
+        a.root.after.return_value='timer';a.LOBBY_PAGES=manager.App.LOBBY_PAGES
+        for name in ('generate','generated','complete_test_seed','after_seed','job_error','get_host_state','commit_host_state','accept','publish_presence','local_seed_exists','lobby_ready','lobby_active','cancel_bot_seed','begin_bot_seed','finish_bot_seed','bot_event','request','act'):
+            setattr(a,name,getattr(manager.App,name).__get__(a))
+        return a,state,real,root
+    @patch.object(manager.localdata,'PREVIEW',False)
+    def test_real_generation_and_bot_http_seed_for_new_run(self):
+        a,old,real,root=self.make_app()
+        with patch.object(manager.DIALOG,'askyesno',return_value=True) as confirm,patch.object(manager.engine,'generate',return_value=root/manager.engine.DEST) as engine_generate:
+            a.generate();self.assertTrue(a.seed_generating);self.assertEqual(a.s['run'],old['run']);self.assertIn('Spielstand',confirm.call_args.args[1]);fn,ok,fail=a.worker.call_args.args;ok(fn());engine_generate.assert_called_once()
+        self.assertEqual(a.s['run'],5);self.assertNotEqual(a.s['run_token'],old['run_token']);self.assertEqual(a.s['pairs'],[]);self.assertEqual(a.s['badges'],[0,0]);self.assertEqual(a.s['seeded'],[True,False]);self.assertEqual(a.s['live'],[None,None]);self.assertFalse(a.sim_pause_live);self.assertIsNone(a.bot_saved);self.assertTrue(a.bot_generating);self.assertFalse(a.bot_game_active)
+        persisted=json.loads((root/'tracker.json').read_text());self.assertEqual(persisted['run'],10);self.assertNotIn('Bot',persisted['players']);self.assertEqual(persisted['pairs'],[]);self.assertEqual(persisted['seeded'],[True,False])
+        delay,callback=a.root.after.call_args.args;self.assertEqual(delay,3500);callback();fn,ok,fail=a.worker.call_args.args;ok(fn());a.error.assert_not_called();self.assertEqual(a.s['seeded'],[True,True]);self.assertFalse(a.bot_generating);self.assertTrue(core.seed_ready(a.s));self.assertFalse(a.bot_game_active);self.assertIsNone(a.bot_auto_seed_token)
+        with self.assertRaisesRegex(ValueError,'Run hat gewechselt'):
+            a.request((f'http://127.0.0.1:{a.server.server_port}',a.server.token),dict(kind='seed',protocol=44,rev=a.s['rev'],run_token=old['run_token']))
+    @patch.object(manager.localdata,'PREVIEW',False)
+    def test_failed_or_cancelled_generation_keeps_run(self):
+        a,old,real,root=self.make_app()
+        with patch.object(manager.DIALOG,'askyesno',return_value=False):a.generate()
+        a.worker.assert_not_called();self.assertEqual(a.s,old)
+        with patch.object(manager.DIALOG,'askyesno',return_value=True):a.generate()
+        _,_,fail=a.worker.call_args.args;fail(ValueError('Randomizer fehlgeschlagen'))
+        self.assertEqual(a.s['run_token'],old['run_token']);self.assertEqual(a.s['pairs'],old['pairs']);self.assertEqual(core.STATE,real);self.assertFalse((root/'tracker.json').exists());self.assertFalse(a.bot_generating);self.assertFalse(a.seed_generating);self.assertTrue(a.seed_failed)
+    @patch.object(manager.localdata,'PREVIEW',False)
+    def test_disconnected_bot_gets_seed_after_connect(self):
+        a,old,real,root=self.make_app(False)
+        with patch.object(manager.DIALOG,'askyesno',return_value=True):a.generate()
+        a.generated(str(root/manager.engine.DEST));self.assertFalse(a.bot_generating);self.assertEqual(a.bot_auto_seed_token,a.s['run_token']);a.bot_event('connect');fn,ok,fail=a.worker.call_args.args;ok(fn());self.assertTrue(a.bot_connected);self.assertTrue(a.bot_generating)
+    @patch.object(manager.localdata,'PREVIEW',True)
+    def test_isolated_preview_still_protected(self):
+        a,old,real,root=self.make_app();a.generate();a.worker.assert_not_called();self.assertEqual(a.s,old)
+    @patch.object(manager.localdata,'PREVIEW',False)
+    def test_bot_actions_blocked_during_real_generation(self):
+        a,old,real,root=self.make_app();a.seed_generating=True
+        a.bot_event('catch');a.begin_bot_seed();manager.App.simulate_host_seed(a);manager.App.toggle_bot_game(a);manager.App.toggle_bot(a)
+        a.worker.assert_not_called();self.assertEqual(a.s,old)
+
 if __name__=='__main__':unittest.main()

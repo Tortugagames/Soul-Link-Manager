@@ -298,7 +298,7 @@ class App:
         try: self.cfg=engine.read_config(); self.config_confirmed=bool(self.cfg.get('confirmed_original',False))
         except Exception as e: self.cfg={}; self.config_error=str(e)
         self.appearance=desktop.prefs(); self.collapsed=bool(self.appearance.get('collapsed',False)); self.geometry_job=None; self.stats_player='Beide'; self.settings_tab='general'; self.reader=live.Reader(); self.pending_seed=None; self.seed_receipt=localdata.DATA_DIR/'pending_seed.json'; self.live_status='Warte auf Pokémon Y'; self.live_busy=False; self.live_signature=None; self.live_sample=None; self.sprite_images={}; self.sprite_pending={}; self.normal_geometry=None
-        self.launch_busy=False;self.seed_generating=False;self.seed_failed=False;self.bot_game_active=False;self.bot_generating=False;self.bot_seed_job=None;self.bot_saved=None;self.game_active=False;self.remote_connected=False; self.simulation=False; self.bot_connected=False; self.bot_busy=False; self.sim_pause_live=False; self.bot_message='Noch kein Ereignis'; self.sprite_retry={}; self.small_sprites={}
+        self.launch_busy=False;self.seed_generating=False;self.seed_failed=False;self.bot_game_active=False;self.bot_generating=False;self.bot_seed_job=None;self.bot_auto_seed_token=None;self.bot_saved=None;self.game_active=False;self.remote_connected=False; self.simulation=False; self.bot_connected=False; self.bot_busy=False; self.sim_pause_live=False; self.bot_message='Noch kein Ereignis'; self.sprite_retry={}; self.small_sprites={}
         self.local_name=str(self.appearance.get('player_name') or self.s['players'][0]).strip()[:40] or 'Spieler 1'
         self.appearance['player_name']=self.local_name; self.sync_local_identity()
         root.title(desktop.TITLE); root.geometry('1220x820'); root.minsize(850,650); root.configure(bg=C['bg']); root.protocol('WM_DELETE_WINDOW',self.close); desktop.set_icon(root)
@@ -788,16 +788,18 @@ class App:
             if not quiet:self.error('Einrichtung',e)
             return False
     def generate(self):
-        if self.simulation:return self.announce('Testmodus: Nutze Host-Runwechsel im Entwicklerbereich. Keine ROM-Änderung.')
         if localdata.PREVIEW:return self.announce('Testversion: ROM und Spielstand bleiben unverändert.')
         if self.busy or self.net_busy or self.launch_busy:return
+        if self.simulation and (self.bot_busy or self.bot_generating):return self.announce('Bitte laufende Bot-Aktion abschließen.')
         if getattr(self,'pending_seed',None):return self.retry_seed()
         if not self.remote and self.player!=0:return self.announce('Lokale ROM-Generierung gehört zu Spieler 1.')
         if self.remote and self.s['seeded'][1]:return self.announce('Der Host muss zuerst den nächsten gemeinsamen Run starten.')
         if not self.config_confirmed:self.open_paths();return self.announce('Bitte Einrichtung prüfen.')
         if not self.save_setup():return
         c=dict(self.cfg)
-        if not DIALOG.askyesno('Neuen Seed erstellen','Neuen Seed erstellen?',parent=self.root):return
+        confirmation='Echten neuen Seed erstellen? Der bisherige Spielstand wird zurückgesetzt.' if self.simulation else 'Neuen Seed erstellen?'
+        if not DIALOG.askyesno('Neuen Seed erstellen',confirmation,parent=self.root):return
+        if self.busy or self.net_busy or self.launch_busy or self.simulation and (self.bot_busy or self.bot_generating):return self.announce('Bitte laufende Aktion abschließen.')
         self.generation_cfg=c;self.game_active=False;self.reader=live.Reader();self.live_signature=None;self.live_sample=None
         self.busy=True;self.seed_generating=True;self.seed_failed=False;self.publish_presence();self.play_button.set_enabled(False); self.set_job(3,'Prüfe Voraussetzungen …'); self.gen_button.set_enabled(False);self.refresh_template_controls();self.generation_token=self.s['run_token']
         def run():return str(engine.generate(c,lambda n,m:self.q.put((self.set_job,(n,m)))))
@@ -824,9 +826,32 @@ class App:
             try:engine.atomic_json(self.seed_receipt,{'host':self.remote[0],'run_token':self.generation_token})
             except OSError:logging.exception('Seed-Beleg konnte nicht gespeichert werden')
             self.retry_seed()
+        elif self.simulation:self.complete_test_seed()
         elif self.act('seed',run_token=self.generation_token):self.after_seed()
+    def complete_test_seed(self):
+        # Only called after the real Randomizer and save reset succeeded. The
+        # test lobby remains in memory; persist only the genuine local run reset.
+        try:
+            with core.LOCK:
+                state=self.get_host_state()
+                if state['run_token']!=self.generation_token:raise ValueError('Test-Run hat gewechselt.')
+                test=core.apply(state,dict(kind='seed',player=0,run_token=self.generation_token))
+                real=core.apply(core.STATE,dict(kind='seed',player=0,run_token=core.STATE['run_token']))
+                real=core.new_lobby(real,self.local_name);real['seeded']=[True,False];real['seed_exists']=[True,False]
+                core.persist(real);core.STATE=real
+                self.commit_host_state(test)
+            self.sim_pause_live=False;self.seed_failed=False
+            self.accept(copy.deepcopy(test))
+            self.bot_auto_seed_token=self.s['run_token']
+            self.publish_presence()
+        except Exception as e:
+            self.seed_failed=True;self.publish_presence()
+            return self.error('Run-Wechsel',f'ROM erstellt, aber der Run konnte nicht gespeichert werden. Azahar wurde nicht gestartet. {e}')
+        self.after_seed()
+        if self.bot_connected:self.begin_bot_seed()
+        else:self.bot_feedback('Neuer Test-Run. Bot erhält beim Verbinden seinen neuen Seed.')
     def after_seed(self):
-        self.set_job(100,'Neue ROM und Run bereit.')
+        self.set_job(100,'Neue ROM bereit · neuer Test-Run gestartet.' if self.simulation else 'Neue ROM und Run bereit.')
         c=dict(getattr(self,'generation_cfg',self.cfg))
         if self.setup_dirty and self.config_confirmed:self.save_setup(quiet=True)
         if c.get('auto_launch'):self.start_seed(c,'ROM fertig – Start fehlgeschlagen')
@@ -1036,7 +1061,7 @@ class App:
         prev=self.s; was_ready=self.lobby_ready(); self.s=core.migrate(n); n=self.s; self.refresh_header()
         ready=self.lobby_ready()
         if n['run_token']!=prev['run_token']:
-            if self.simulation:self.cancel_bot_seed();self.bot_game_active=False;self.bot_saved=None
+            if self.simulation:self.cancel_bot_seed();self.bot_game_active=False;self.bot_saved=None;self.bot_auto_seed_token=None
             self.reader=live.Reader();self.live_sample=None;self.live_signature=None;self.game_active=False
         if self.page in self.LOBBY_PAGES and (was_ready!=ready or not ready):
             if was_ready!=ready or n.get('connected')!=prev.get('connected') or n.get('game')!=prev.get('game') or n.get('seeded')!=prev.get('seeded') or n.get('generating')!=prev.get('generating') or n.get('seed_exists')!=prev.get('seed_exists') or n.get('players')!=prev.get('players'):self.show(self.page)
@@ -1149,21 +1174,22 @@ class App:
             server=core.Server(('127.0.0.1',0),core.Handler); server.token=secrets.token_urlsafe(18)
             n=core.fresh();n['players']=[self.local_name,'Bot'];n['seeded'][0]=True;n['connected'][0]=True
             server.memory_state=n
-            self.server=server;self.bot_saved=None;self.game_active=False;self.bot_game_active=False;self.bot_generating=False;self.simulation=True;self.bot_connected=False;self.sim_pause_live=False;self.bot_message='Testlobby gestartet. Bot verbinden.';self.player=0
+            self.server=server;self.bot_saved=None;self.bot_auto_seed_token=None;self.game_active=False;self.bot_game_active=False;self.bot_generating=False;self.simulation=True;self.bot_connected=False;self.sim_pause_live=False;self.bot_message='Testlobby gestartet. Bot verbinden.';self.player=0
             threading.Thread(target=server.serve_forever,daemon=True).start()
             self.reader=live.Reader();self.live_signature=None;self.live_sample=None;self.s=copy.deepcopy(n);self.lobby_text='Lokale Testlobby · keine echten Run-Daten';self.root.title(desktop.TITLE+' · TEST')
             self.show('settings');self.announce('Testlobby gestartet. Bot verbinden.')
         except Exception as e:self.error('Testlobby',e)
     def stop_simulation(self):
         if not self.simulation or self.bot_busy or self.net_busy or self.busy:return
-        self.cancel_bot_seed();self.server.shutdown();self.server.server_close();self.server=None;self.game_active=False;self.simulation=False;self.bot_connected=False;self.sim_pause_live=False;self.player=0
-        self.reader=live.Reader();self.live_sample=None;self.live_signature=None;self.sync_local_identity();self.lobby_text='Keine Verbindung eingerichtet.';self.root.title(desktop.TITLE);self.show(self.page or 'overview');self.announce('Testsitzung verworfen. Echter Run wiederhergestellt.')
+        self.cancel_bot_seed();self.bot_auto_seed_token=None;self.server.shutdown();self.server.server_close();self.server=None;self.game_active=False;self.simulation=False;self.bot_connected=False;self.sim_pause_live=False;self.player=0
+        self.reader=live.Reader();self.live_sample=None;self.live_signature=None;self.sync_local_identity();self.lobby_text='Keine Verbindung eingerichtet.';self.root.title(desktop.TITLE);self.show(self.page or 'overview');self.announce('Testlobby beendet. Echte Seed-Erstellungen bleiben erhalten.')
     def build_developer(self):
-        b=self.section('Lobby-Simulator','Separater Test-Run im Arbeitsspeicher. Dein echtes Spiel kann gelesen werden, ROM, Spielstand und echter Tracker werden nicht verändert.')
+        b=self.section('Lobby-Simulator','Bot-Ereignisse bleiben im Arbeitsspeicher. Ein echter neuer Seed im Randomizer setzt deinen Spielstand zurück und startet einen neuen Run.')
         if not self.simulation:
             Button(b,'Testlobby starten',self.start_simulation,accent=True).pack(fill='x');return
         self.bot_label=label(b,'Bot · '+('Verbunden' if self.bot_connected else 'Getrennt')+f'  /  Test-Run {self.s["run"]}',12,bold=True);self.bot_label.pack(fill='x',pady=4)
         self.actionrow(b,[('Bot trennen' if self.bot_connected else 'Bot verbinden',self.toggle_bot,True),('Testlobby beenden',self.stop_simulation,False),('Host-Runwechsel simulieren',self.simulate_host_seed,False)])
+        Button(b,'Echten neuen Seed erstellen',self.reset,accent=True,icon='shuffle').pack(fill='x',pady=(4,4))
         self.actionrow(b,[('Bot-Spiel schließen' if self.bot_game_active else 'Bot-Spiel starten',self.toggle_bot_game,False),('Bot-Seed abschließen' if self.bot_generating else 'Bot-Seed-Erstellung simulieren',self.finish_bot_seed if self.bot_generating else self.begin_bot_seed,False)])
         b=self.section('Bot-Spielereignisse','Ereignisse werden als echte Lobby-HTTP-Anfragen gesendet. Fanggebiet und Pokémon-ID gelten für einen neuen Fang; bei anderen Aktionen ein vorhandenes Pokémon auswählen.')
         if not hasattr(self,'bot_area'):self.bot_area=tk.StringVar(value='Route 2');self.bot_species=tk.StringVar(value='448');self.bot_name=tk.StringVar(value='Lucario');self.bot_choice=tk.StringVar()
@@ -1174,7 +1200,7 @@ class App:
         label(b,'Vorhandenes Pokémon für Aktionen',10,muted=True).pack(fill='x',pady=(8,2));self.bot_picker=ttk.Combobox(b,textvariable=self.bot_choice,state='readonly');self.bot_picker.pack(fill='x');self.refresh_bot_controls()
         self.actionrow(b,[(t,lambda k=k:self.bot_event(k),k=='catch') for t,k in [('Pokémon fangen','catch'),('Level +1','level'),('Entwicklung','evolve'),('Team / Box','move'),('K. o.','ko'),('Orden +1','badge')]])
         self.bot_event_label=label(b,self.bot_message,10,muted=True,wraplength=620);self.bot_event_label.pack(fill='x',pady=(12,0))
-        if self.sim_pause_live:label(b,'Host-Runwechsel simuliert: das alte echte Spiel wird in diesem Test nicht erneut importiert. Starte für erneutes Live-Lesen eine neue Testlobby.',9,muted=True,wraplength=620).pack(fill='x',pady=6)
+        if self.sim_pause_live:label(b,'Host-Runwechsel simuliert: das alte echte Spiel wird in diesem Test nicht erneut importiert. Erstelle einen echten neuen Seed, um das Live-Lesen fortzusetzen.',9,muted=True,wraplength=620).pack(fill='x',pady=6)
     def refresh_bot_controls(self):
         if self.page!='settings' or self.settings_tab!='developer' or not self.simulation:return
         mons=(self.s['live'][1] or {}).get('mons',[])
@@ -1193,6 +1219,7 @@ class App:
         if self.bot_seed_job is not None:self.root.after_cancel(self.bot_seed_job);self.bot_seed_job=None
         self.bot_generating=False
     def toggle_bot(self):
+        if getattr(self,'seed_generating',False):return self.announce('Host-Seed wird erstellt.')
         if not self.simulation:return
         if self.bot_busy:return self.announce('Bot-Aktion läuft bereits.')
         if self.bot_connected:
@@ -1200,6 +1227,7 @@ class App:
             self.cancel_bot_seed();self.bot_connected=False;self.bot_game_active=False;self.publish_presence();self.bot_feedback('Bot-Verbindung getrennt.');return
         self.bot_event('connect')
     def toggle_bot_game(self):
+        if getattr(self,'seed_generating',False):return self.announce('Host-Seed wird erstellt.')
         if not self.simulation or not self.bot_connected:return self.announce('Bot zuerst verbinden.')
         if self.bot_busy:return self.announce('Bot-Aktion läuft bereits.')
         if self.bot_generating:return self.announce('Bot-Seed wird noch erstellt.')
@@ -1211,6 +1239,7 @@ class App:
             self.bot_game_active=True;self.publish_presence();self.bot_feedback('Bot-Spiel gestartet.')
             if self.bot_saved and self.bot_saved[0]==self.s['run_token'] and self.bot_saved[1]:self.bot_event('resume')
     def begin_bot_seed(self):
+        if getattr(self,'seed_generating',False):return self.announce('Host-Seed wird erstellt.')
         if not self.simulation or not self.bot_connected:return self.announce('Bot zuerst verbinden.')
         if self.bot_busy or self.bot_generating:return self.announce('Bot-Aktion läuft bereits.')
         if self.s['live'][1] is not None:self.bot_saved=(self.s['run_token'],copy.deepcopy(self.s['live'][1]))
@@ -1227,10 +1256,12 @@ class App:
         if self.bot_seed_job is not None:self.root.after_cancel(self.bot_seed_job);self.bot_seed_job=None
         self.bot_event('seed')
     def simulate_host_seed(self):
-        if not self.simulation or self.bot_busy or self.net_busy:return self.announce('Bitte laufende Synchronisation abwarten.')
+        if getattr(self,'seed_generating',False):return self.announce('Host-Seed wird erstellt.')
+        if not self.simulation or self.bot_busy or self.net_busy or self.busy:return self.announce('Bitte laufende Synchronisation abwarten.')
         if self.act('seed'):
             self.cancel_bot_seed();self.bot_saved=None;self.bot_game_active=False;self.sim_pause_live=True;self.game_active=False;self.publish_presence();self.live_status='Test: Host-Runwechsel simuliert';self.bot_feedback('Neuer Test-Run. Bot muss seinen Seed erstellen.')
     def bot_event(self,kind):
+        if getattr(self,'seed_generating',False):return self.announce('Host-Seed wird erstellt.')
         if not self.simulation:return
         if self.bot_busy:return self.announce('Bot-Aktion läuft bereits.')
         if kind!='connect' and not self.bot_connected:return self.announce('Bot zuerst verbinden.')
@@ -1254,10 +1285,11 @@ class App:
             self.bot_busy=False
             if not self.simulation:return
             if kind=='connect':self.bot_connected=True
-            if kind=='seed':self.cancel_bot_seed();self.bot_game_active=False
+            if kind=='seed':self.cancel_bot_seed();self.bot_game_active=False;self.bot_auto_seed_token=None
             self.bot_message={'connect':'Bot verbunden','catch':'Fang übertragen','level':'Level übertragen','evolve':'Entwicklung übertragen','move':'Teamwechsel übertragen','ko':'K. o. übertragen','badge':'Orden übertragen','seed':'Bot-Seed fertig. Bot-Spiel starten.','resume':'Bot-Spiel gestartet. Team wiederhergestellt.'}[kind]
             with core.LOCK:n=copy.deepcopy(self.get_host_state())
             self.accept(n);self.publish_presence();self.bot_feedback(self.bot_message)
+            if kind=='connect' and self.bot_auto_seed_token==self.s['run_token'] and not self.s['seeded'][1]:self.begin_bot_seed()
         def fail(e):
             self.bot_busy=False
             if kind=='seed':self.cancel_bot_seed();self.bot_game_active=False;self.publish_presence()
