@@ -17,3 +17,6 @@
 - Runtime and UI integrated: online invitation, persistent mode, existing-lobby conversion, LAN fallback, and reconnect. Verify with tests before release.
 - Add Windows integration tests, transport errors, host reconnect, update compatibility, relay isolation and quota/backoff tests.
 - Validate deployed relay with two internet connections before release. Main remains V5.0.0 until then.
+
+## Test candidate
+- Windows native AES-GCM known-answer vector, ciphertext tampering, two-player encrypted relay mock, persisted code/reconnect, no LAN exposure on failed setup, replay, Node relay routing/credential persistence, actual V4.6.3 and V5.0.0 updater migration checks added. CI results must be verified; no real public endpoint tested yet.

@@ -179,13 +179,15 @@ class HostRelay:
 
     def handle(self, item):
         ident = checked_id(item["id"])
-        box = item["payload"]["box"]
+        box = item.get('payload', {}).get('box')
+        if not isinstance(box, str):
+            return {'id': ident, 'error': 'invalid box'}
         try:
             message = json.loads(online_crypto.unseal(self.payload_key, box, request_aad(self.room_id)))
             now = time.time()
             # Freshness window and nonce fingerprint prevent replay of a valid
             # encrypted message in a live host session. Core also checks run/rev.
-            if type(message.get("ts")) is not int or abs(now - message["ts"]) > 60:
+            if not isinstance(message, dict) or type(message.get("ts")) is not int or abs(now - message["ts"]) > 60:
                 raise ValueError("Uhren prüfen: Online-Nachricht ist veraltet.")
             fingerprint = hashlib.sha256(box.encode("ascii")).hexdigest()
             self.seen = {k:v for k,v in self.seen.items() if v > now - 120}

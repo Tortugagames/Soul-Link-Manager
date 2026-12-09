@@ -27,6 +27,8 @@ class V5LobbyMixin:
         self.v5_retry_at = 0
         self.v5_profile_error = ""
         self.v5_resume_enabled = True
+        self.v51_poll_after = 0
+        self.v51_poll_delay = 1
 
     def v5_build_list(self):
         b = self.section("Gemeinsame Lobby", "Ein Playthrough bleibt gespeichert, auch wenn beide Manager geschlossen werden.")
@@ -229,6 +231,7 @@ class V5LobbyMixin:
             env, self.v5_profile_error = result
             self.v5_id, self.v5_env = env["id"], env
             self.v5_report, self.v5_fresh, self.v5_retry_at = None, False, 0
+            self.v51_poll_after, self.v51_poll_delay = 0, 1
             self.server = self.v5_runtime.server
             client = self.v5_runtime.client
             self.remote = (client.endpoint, "Gespeicherte Mitgliedschaft") if client else None
@@ -364,6 +367,8 @@ class V5LobbyMixin:
             return
         if not client:
             return
+        if isinstance(client, online.OnlineClient) and time.monotonic() < self.v51_poll_after:
+            return
         self.net_busy = True
         args, report = self.v5_presence_args(), copy.deepcopy(self.v5_report)
 
@@ -379,6 +384,7 @@ class V5LobbyMixin:
         def done(result):
             self.net_busy = False
             env, sent = result
+            self.v51_poll_after, self.v51_poll_delay = 0, 1
             was = self.remote_connected
             self.v5_accept(env)
             if sent and self.v5_report == sent and self.v5_report_acknowledged(env, sent, 1):
@@ -393,6 +399,9 @@ class V5LobbyMixin:
                 self.v5_lost_deleted(exc)
                 return
             was = self.remote_connected
+            if isinstance(client, online.OnlineClient):
+                self.v51_poll_after = time.monotonic() + self.v51_poll_delay
+                self.v51_poll_delay = min(self.v51_poll_delay * 2, 30)
             self.remote_connected = self.v5_fresh = False
             self.live_signature = self.live_sample = None
             self.reader = live.Reader()

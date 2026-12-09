@@ -9,9 +9,10 @@ import tempfile
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-old = "e0f4a142167716b1b92a293912da97a7ad3791b2"
+old = sys.argv[1] if len(sys.argv)>1 else "e0f4a142167716b1b92a293912da97a7ad3791b2"
+old_version = sys.argv[2] if len(sys.argv)>2 else "4.6.3"
 manifest = json.loads((root / "update.json").read_text(encoding="utf-8"))
-assert manifest["version"] == "5.0.0"
+target_version = manifest["version"]
 
 with tempfile.TemporaryDirectory() as folder:
     install = Path(folder) / "legacy"
@@ -21,7 +22,7 @@ with tempfile.TemporaryDirectory() as folder:
         z.extractall(install)
     sys.path.insert(0, str(install / "app"))
     import updater
-    assert updater.VERSION == "4.6.3"
+    assert updater.VERSION == old_version
     data = Path(folder) / "personal-data"
     data.mkdir()
     sentinel = data / "tracker.json"
@@ -36,10 +37,10 @@ with tempfile.TemporaryDirectory() as folder:
     assert sentinel.read_bytes() == b'{"run":7}'
     for name, digest in manifest["files"].items():
         assert hashlib.sha256((install / "app" / name).read_bytes()).hexdigest() == digest
-    subprocess.run([sys.executable, "-c", "import manager, version; assert version.VERSION == '5.0.0'"],
+    subprocess.run([sys.executable, "-c", "import manager, version; assert version.VERSION == " + repr(target_version)],
                    cwd=install / "app", check=True)
     updater.rollback(install, work)
     assert sentinel.read_bytes() == b'{"run":7}'
-    subprocess.run([sys.executable, "-c", "import version; assert version.VERSION == '4.6.3'"],
+    subprocess.run([sys.executable, "-c", "import version; assert version.VERSION == " + repr(old_version)],
                    cwd=install / "app", check=True)
-print("Actual V4.6.3 updater staged and swapped all V5 source files, imported V5, and rolled back successfully.")
+print(f"Actual {old_version} updater staged and swapped all {target_version} source files, imported target, and rolled back successfully.")
