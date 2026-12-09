@@ -732,11 +732,19 @@ class App(V5LobbyMixin,SimulatorMixin):
                 t=label(b,'●  '+text,10);t.config(fg=C['green'] if on else C['muted']);t.pack(fill='x',pady=3)
         a,b=card(details,'Verbindungsdaten');a.pack(fill='x',pady=(0,10))
         from urllib.parse import urlsplit
-        if self.server:
+        relay=getattr(getattr(self,'v5_runtime',None),'online_relay',None)
+        online_guest=bool(self.remote and self.remote[0].startswith('SLM51-'))
+        if relay:
+            ips=[];port='';code=relay.code
+        elif online_guest:
+            ips=[];port='';code='Gespeicherte Online-Mitgliedschaft'
+        elif self.server:
             ips=['127.0.0.1'] if self.simulation else getattr(self,'host_ips',[]) or ['127.0.0.1'];port=str(self.server.server_port);code=self.server.token
         else:
             url,code=self.remote;parsed=urlsplit(url);ips=[parsed.hostname or ''];port=str(parsed.port or 8765)
-        for title,values in [('Host-IP',ips),('Port',[port]),('Lobby-Code',[code])]:
+        fields=[('Online-Lobby-Code (privat teilen)',[code])] if relay else [] if online_guest else [('Host-IP',ips),('Port',[port]),('Lobby-Code',[code])]
+        if relay or online_guest:label(b,'Online · Kein VPN oder Portfreigabe erforderlich',10,muted=True,wraplength=260).pack(fill='x',pady=6)
+        for title,values in fields:
             row=tk.Frame(b,bg=C['raised']);row.pack(fill='x',pady=(7,4));left=tk.Frame(row,bg=C['raised']);left.pack(side='left',fill='x',expand=True,padx=(12,8),pady=8);label(left,title,9,muted=True).pack(fill='x');var=tk.StringVar(value=getattr(self,'selected_host_ip','') if title=='Host-IP' and getattr(self,'selected_host_ip','') in values else values[0])
             if len(values)>1:
                 combo=ttk.Combobox(left,textvariable=var,values=values,state='readonly',width=12);combo.pack(fill='x',pady=(4,0));combo.bind('<<ComboboxSelected>>',lambda e,v=var:setattr(self,'selected_host_ip',v.get()))

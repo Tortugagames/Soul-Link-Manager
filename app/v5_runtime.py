@@ -11,6 +11,7 @@ from lobbies import LobbyStore, checked_id, _write, _read
 from lobby_session import LobbySession, LobbyHTTPServer, LobbyClient, TERMINAL
 from game_profiles import GameProfiles
 from seed_participant import SeedParticipant
+import online
 
 
 class Runtime:
@@ -24,6 +25,20 @@ class Runtime:
         self.session = None
         self.client = None
         self.thread = None
+        self.online_relay = None
+
+    def relay_setting(self):
+        path = self.root / 'relay-origin.json'
+        return online.origin(_read(path)['url']) if path.exists() else ''
+
+    def set_relay_setting(self, url):
+        url = online.origin(url)
+        _write(self.root / 'relay-origin.json', {'url':url})
+        return url
+
+    def relay_for(self, lobby_id):
+        path = self.root / checked_id(lobby_id) / 'online.json'
+        return online.origin(_read(path)['url']) if path.exists() else ''
 
     def record(self, lobby_id):
         return self.store.load(lobby_id)
@@ -56,37 +71,50 @@ class Runtime:
         if lobby_id is None or _read(self.resume_path).get("id") == lobby_id:
             self.resume_path.unlink(missing_ok=True)
 
-    def host(self, lobby_id, player, address=("0.0.0.0", 8765)):
+    def host(self, lobby_id, player, address=("0.0.0.0", 8765), *, online_url=None):
         if self.server or self.client:
             raise ValueError("Bereits mit einer Lobby verbunden.")
         session = LobbySession(self.store, lobby_id)
-        server = LobbyHTTPServer(address, session)
-        server.token = session.record["invite"]  # presentation only
+        url = self.relay_for(lobby_id) if online_url is None else online_url
+        relay = online.HostRelay(session, url) if url else None
+        server = LobbyHTTPServer(("127.0.0.1", 0) if relay else address, session)
+        server.token = relay.code if relay else session.record["invite"]
         try:
             session.presence(0, True)
             state = session.state
             if state["players"][0] != player:
                 session.action(0, dict(kind="name", value=player,
                     rev=state["rev"], run_token=state["run_token"]))
+            if relay:
+                relay.start()
+                _write(self.root / checked_id(lobby_id) / "online.json", {"url": url})
+            elif online_url == "":
+                (self.root / checked_id(lobby_id) / "online.json").unlink(missing_ok=True)
             thread = threading.Thread(target=server.serve_forever,
                 kwargs={"poll_interval": .1}, daemon=True)
             thread.start()
         except BaseException:
+            if relay: relay.close()
             server.server_close()
+            session.presence(0, False)
             raise
+        self.online_relay = relay
         self.server, self.session, self.thread = server, session, thread
         return session.envelope()
 
     def join(self, endpoint, player, *, invite=None, lobby_id=None):
         if self.server or self.client:
             raise ValueError("Bereits mit einer Lobby verbunden.")
-        client = LobbyClient(self.store, endpoint)
+        client = online.OnlineClient(self.store, endpoint) if endpoint.startswith(online.PREFIX) else LobbyClient(self.store, endpoint)
         value = client.connect(player, invite=invite, lobby_id=lobby_id)
         self.client = client
         return value
 
     def close(self):
         """Close transport only; never clear a run or switch any game files."""
+        if self.online_relay:
+            self.online_relay.close()
+            self.online_relay = None
         if self.session and not self.session.deleted:
             self.session.presence(0, False)
             self.session.presence(1, False)

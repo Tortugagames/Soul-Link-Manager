@@ -3,7 +3,7 @@
 ## Design
 - HTTPS relay through Cloudflare Workers Free / SQLite-backed Durable Objects; no paid services or API subscriptions. No port forward, VPN, external player application or Python dependency.
 - This is a relayed connection, not direct P2P. The relay is trusted and TLS is encrypted in transit, not end-to-end. No ROM/save upload. Only the existing lobby protocol passes through the relay.
-- Relay has no persistent game storage. Host remains authoritative, local lobby membership/run files are unchanged. Room routing uses an unguessable lobby ID and distinct host/guest capabilities. Invite codes are private and contain a relay address and invitation capability.
+- Relay persists only two credential digests per room, not game state. Host remains authoritative, local lobby membership/run files are unchanged. Room routing uses an unguessable lobby ID and distinct host/guest capabilities. Invite codes are private and contain a relay address and invitation capability.
 - The provider has a 100,000 request/day free limit and 13,000 GB-s/day Durable Object duration limit; keep the account on Free. Operations fail at quota rather than incur charges. Availability and free quotas are not guaranteed forever. No automatic paid fallback.
 - Deployment is not yet performed; repository code alone does not create an internet endpoint.
 
@@ -14,6 +14,6 @@
 4. Configure the deployed HTTPS origin in the manager. Do not share Cloudflare credentials or tokens. The friend uses the generated invitation code only.
 
 ## Gates
-- Implement runtime/UI and compatibility with V5.0 records.
+- Runtime and UI integrated: online invitation, persistent mode, existing-lobby conversion, LAN fallback, and reconnect. Verify with tests before release.
 - Add Windows integration tests, transport errors, host reconnect, update compatibility, relay isolation and quota/backoff tests.
 - Validate deployed relay with two internet connections before release. Main remains V5.0.0 until then.

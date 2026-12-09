@@ -14,6 +14,7 @@ import live
 import localdata
 import lobbies
 import v5_runtime
+import online
 
 
 class V5LobbyMixin:
@@ -29,7 +30,7 @@ class V5LobbyMixin:
 
     def v5_build_list(self):
         b = self.section("Gemeinsame Lobby", "Ein Playthrough bleibt gespeichert, auch wenn beide Manager geschlossen werden.")
-        self.actionrow(b, [("Neue Lobby erstellen", self.host, True), ("Lobby beitreten", self.join, False)])
+        self.actionrow(b, [("Online-Lobby erstellen", lambda: self.v5_create(online_mode=True), True), ("Lobby beitreten", self.join, False), ("LAN-Lobby erstellen", lambda: self.v5_create(online_mode=False), False)])
         try:
             rows = self.v5_runtime.list()
         except Exception as exc:
@@ -45,9 +46,11 @@ class V5LobbyMixin:
             self._v5_label(b, " · ".join(state["players"]) + f"   |   {dead} verlorene Paare", 11, muted=True).pack(fill="x", pady=(0, 8))
             items = [("Fortsetzen" if row["role"] == "host" else "Verbinden", lambda i=lobby_id: self.v5_open(i), True)]
             if row["role"] == "host":
+                items.append(("Online öffnen", lambda i=lobby_id: self.v5_open_online(i), False))
+                items.append(("Über LAN öffnen", lambda i=lobby_id: self.v5_open(i, online_url=""), False))
                 items.append(("Lobby löschen", lambda i=lobby_id: self.v5_delete(i), False))
             else:
-                items.append(("Host-Adresse ändern", lambda i=lobby_id: self.v5_edit_address(i), False))
+                items.append(("Verbindung ändern", lambda i=lobby_id: self.v5_edit_address(i), False))
             self.actionrow(b, items)
         try:
             resume = self.v5_runtime.resume_request()
@@ -84,15 +87,31 @@ class V5LobbyMixin:
         else:
             self._v5_label(b, "Mitgliedschaft lokal gespeichert · neuer Lobby-Code nicht erforderlich.", 10, muted=True, wraplength=280).pack(fill="x", pady=6)
 
-    def v5_create(self):
+    def v5_relay_origin(self):
+        configured = self.v5_runtime.relay_setting()
+        if configured:
+            return configured
+        value = self._v5_dialog.askstring("Kostenloses Online-Relay", "Einmalig die bereitgestellte workers.dev HTTPS-Adresse eingeben. Keine Zugangsdaten oder API-Schlüssel.", parent=self.root)
+        return self.v5_runtime.set_relay_setting(value.strip()) if value else None
+
+    def v5_open_online(self, lobby_id):
+        try:
+            url = self.v5_runtime.relay_for(lobby_id) or self.v5_relay_origin()
+            if url: self.v5_open(lobby_id, online_url=url)
+        except Exception as exc:
+            self.error("Online-Relay", exc)
+
+    def v5_create(self, online_mode=True):
         if localdata.PREVIEW or self.lobby_active() or self.busy or self.net_busy or self.update_busy or self.bot_busy:
             return
         name = self._v5_dialog.askstring("Neue Lobby", "Name des gemeinsamen Playthroughs:", initialvalue="Pokémon Y – Soul Link", parent=self.root)
         if not name:
             return
         try:
+            url = self.v5_relay_origin() if online_mode else ""
+            if online_mode and not url: return
             row = self.v5_runtime.create(name, self.local_name)
-            self.v5_open(row["id"])
+            self.v5_open(row["id"], online_url=url)
         except Exception as exc:
             self.error("Lobby erstellen", exc)
 
@@ -112,13 +131,16 @@ class V5LobbyMixin:
         if localdata.PREVIEW or self.lobby_active() or self.busy or self.net_busy or self.update_busy or self.bot_busy:
             return
         try:
-            endpoint = self.v5_endpoint()
-            if not endpoint:
-                return
-            invite = self._v5_dialog.askstring("Lobby-Code", "Code des Hosts:", parent=self.root)
-            if invite:
-                player = self.local_name
-                self.v5_connect(lambda: self.v5_runtime.join(endpoint, player, invite=invite.strip()))
+            invite = self._v5_dialog.askstring("Lobby-Code", "Online-Code (SLM51-…) oder LAN-Code des Hosts:", parent=self.root)
+            if not invite: return
+            invite = invite.strip()
+            player = self.local_name
+            if invite.startswith(online.PREFIX):
+                online.parse_code(invite)
+                self.v5_connect(lambda: self.v5_runtime.join(invite, player))
+            else:
+                endpoint = self.v5_endpoint()
+                if endpoint: self.v5_connect(lambda: self.v5_runtime.join(endpoint, player, invite=invite))
         except Exception as exc:
             self.error("Lobby beitreten", exc)
 
@@ -127,21 +149,29 @@ class V5LobbyMixin:
             return
         try:
             row = self.v5_runtime.record(lobby_id)
-            endpoint = self.v5_endpoint(row.get("endpoint", ""))
+            value = self._v5_dialog.askstring("Verbindung ändern", "Neuen Online-Code oder LAN-Host-IP eingeben:", initialvalue="" if row.get("endpoint", "").startswith(online.PREFIX) else row.get("endpoint", ""), parent=self.root)
+            if not value: return
+            value = value.strip()
             player = self.local_name
-            if endpoint:
-                self.v5_connect(lambda: self.v5_runtime.join(endpoint, player, lobby_id=lobby_id))
+            if value.startswith(online.PREFIX):
+                _, ident, _ = online.parse_code(value)
+                if ident != lobby_id: raise ValueError("Code gehört zu einer anderen Lobby.")
+                endpoint = value
+            else:
+                endpoint = value if "://" in value else "http://" + value
+                if urlsplit(endpoint).port is None: endpoint = endpoint.rstrip("/") + ":8765"
+            self.v5_connect(lambda: self.v5_runtime.join(endpoint, player, lobby_id=lobby_id))
         except Exception as exc:
             self.error("Host-Adresse", exc)
 
-    def v5_open(self, lobby_id, automatic=False):
+    def v5_open(self, lobby_id, automatic=False, *, online_url=None):
         if localdata.PREVIEW or self.lobby_active() or self.busy or self.net_busy or self.update_busy or self.bot_busy:
             return
         try:
             row = self.v5_runtime.record(lobby_id)
             player = self.local_name
             if row["role"] == "host":
-                fn = lambda: self.v5_runtime.host(lobby_id, player)
+                fn = lambda: self.v5_runtime.host(lobby_id, player, online_url=online_url)
             else:
                 fn = lambda: self.v5_runtime.join(row["endpoint"], player, lobby_id=lobby_id)
             self.v5_connect(fn, automatic)
@@ -208,7 +238,7 @@ class V5LobbyMixin:
             self.reader = live.Reader()
             self.live_sample = self.live_signature = None
             self.s = core.migrate(env["state"])
-            if self.server:
+            if self.server and not self.v5_runtime.online_relay:
                 try:
                     self.host_ips = list(dict.fromkeys(ip for ip in socket.gethostbyname_ex(socket.gethostname())[2] if not ip.startswith("127.")))
                 except OSError:
@@ -228,7 +258,7 @@ class V5LobbyMixin:
                 self.announce("Wiederverbindung: Host noch nicht erreichbar.")
                 self.root.after(3500, self.v5_resume_update)
             else:
-                self.error("Lobby", exc)
+                self.error("Lobby", "Host oder Relay nicht erreichbar. Für Internet-Lobbys den Online-Code verwenden; LAN benötigt ein gemeinsames Netz." if isinstance(exc, (TimeoutError, OSError)) and not str(exc) else exc)
 
         self.worker(run, done, fail)
 
@@ -321,6 +351,10 @@ class V5LobbyMixin:
             if session.deleted:
                 return
             try:
+                relay = self.v5_runtime.online_relay
+                if relay and not relay.connected:
+                    session.presence(1, False)
+                    self.connection.config(text="Online-Relay unterbrochen · Wiederverbindung")
                 session.expire()
                 self.v5_publish()
                 self.v5_accept(session.envelope())

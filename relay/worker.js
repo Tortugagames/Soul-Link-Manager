@@ -38,17 +38,27 @@ export default {
 export class Room extends DurableObject {
   constructor(ctx,env) {
     super(ctx,env);this.host=null;this.guest=null;this.last=0;this.pending=null;this.polling=false;
+    this.ctx=ctx;
+    ctx.blockConcurrencyWhile(async()=>{const auth=await ctx.storage.get("auth");if(auth){this.host=auth.host;this.guest=auth.guest;}});
   }
   async fetch(req) {
     const path=new URL(req.url).pathname.split("/").pop();
     const key=(req.headers.get("authorization")||"").replace(/^Bearer /,"");
     if(!HEX.test(key))return json({error:"unauthorized"},403);
     let data;try{data=await body(req);}catch{return json({error:"invalid request"},400);}
+    const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join("");
+    const fingerprint=await digest(key);
     if(path==="register"||path==="host"){
       if(!HEX.test(data.guest_key))return json({error:"invalid key"},400);
-      if(this.host&&!equal(this.host,key))return json({error:"unauthorized"},403);
-      if(this.guest&&!equal(this.guest,data.guest_key))return json({error:"unauthorized"},403);
-      this.host=key;this.guest=data.guest_key;this.last=Date.now();
+      const guestFingerprint=await digest(data.guest_key);
+      // Initial enrollment is atomic; subsequent object evictions retain only credential digests.
+      const allowed=await this.ctx.blockConcurrencyWhile(async()=>{
+        if(this.host)return equal(this.host,fingerprint)&&equal(this.guest,guestFingerprint);
+        await this.ctx.storage.put("auth",{host:fingerprint,guest:guestFingerprint});
+        this.host=fingerprint;this.guest=guestFingerprint;return true;
+      });
+      if(!allowed)return json({error:"unauthorized"},403);
+      this.last=Date.now();
       if(path==="register")return json({ok:true});
       if(this.polling)return json({error:"host busy"},409);
       const a=data.answer;
@@ -68,7 +78,7 @@ export class Room extends DurableObject {
         return json({request:null});
       }finally{this.polling=false;this.last=Date.now();}
     }
-    if(path!=="guest"||!this.guest||!equal(this.guest,key))return json({error:"host unavailable"},403);
+    if(path!=="guest"||!this.guest||!equal(this.guest,fingerprint))return json({error:"host unavailable"},403);
     if(Date.now()-this.last>20000)return json({error:"host offline"},409);
     if(this.pending)return json({error:"request in flight"},409);
     if(data.protocol!==50)return json({error:"protocol mismatch"},400);
