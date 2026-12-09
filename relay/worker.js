@@ -63,7 +63,7 @@ export class Room extends DurableObject {
       // Initial enrollment is atomic; subsequent object evictions retain only credential digests.
       const allowed=await this.roomContext.blockConcurrencyWhile(async()=>{
         if(this.host)return equal(this.host,fingerprint)&&equal(this.guest,guestFingerprint);
-        await this.ctx.storage.put("auth",{host:fingerprint,guest:guestFingerprint});
+        await this.roomContext.storage.put("auth",{host:fingerprint,guest:guestFingerprint});
         this.host=fingerprint;this.guest=guestFingerprint;return true;
       });
       if(!allowed)return json({error:"unauthorized"},403);
