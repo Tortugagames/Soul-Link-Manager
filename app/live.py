@@ -106,8 +106,9 @@ class RPC:
         if len(b)!=n:raise ValueError('RPC read')
         return b
 
-def live_party(rpc):
-    rpc.select_y(); mons=[]
+def live_party(rpc,selected=False):
+    if not selected:rpc.select_y()
+    mons=[]
     for i in range(6):
         addr=PARTY+i*STRIDE
         slot=rpc.read(addr,232)
@@ -132,18 +133,21 @@ class Reader:
                     self.saved=candidate;self.stamp=stamp;changed=True
             else:self.stamp=None;self.saved=None
         except (OSError,ValueError,struct.error) as e:save_error=str(e)
-        rpc=None
+        rpc=None;active=False
         try:
-            rpc=RPC(); party=live_party(rpc)
+            rpc=RPC();rpc.select_y();active=True;party=live_party(rpc,selected=True)
             ids={m['id'] for m in party}; boxes=[m for m in (self.saved or {}).get('mons',[]) if not m['party'] and m['id'] not in ids]
             self.was_live=True
-            return {**(self.saved or {}),'source':'live','mons':party+boxes}
+            return {**(self.saved or {}),'source':'live','mons':party+boxes,'active':True}
         except (OSError,ValueError,struct.error) as e:
-            # Never fall back to an old HP sample after a live connection drops.
-            if self.was_live and not changed:return {'source':'waiting','mons':[],'detail':'Live-Verbindung unterbrochen; kein alter KP-Stand übernommen.'}
-            if save_error:return {'source':'waiting','mons':[],'detail':save_error}
+            # A saved file alone is not evidence that the game is running.
+            if not active:
+                self.was_live=False;self.stamp=None;self.saved=None
+                return {'source':'waiting','mons':[],'active':False,'detail':'Spiel nicht gestartet / RPC nicht erreichbar'}
+            if self.was_live and not changed:return {'source':'waiting','mons':[],'active':True,'detail':'Team noch nicht eindeutig erkannt.'}
+            if save_error:return {'source':'waiting','mons':[],'active':True,'detail':save_error}
             if changed:self.was_live=False
-            return self.saved or {'source':'waiting','mons':[],'detail':'RPC nicht erreichbar oder Team noch nicht erkannt.'}
+            return {**self.saved,'active':True} if self.saved else {'source':'waiting','mons':[],'active':True,'detail':'Pokémon Y gestartet · warte auf Team.'}
         finally:
             if rpc:rpc.close()
 

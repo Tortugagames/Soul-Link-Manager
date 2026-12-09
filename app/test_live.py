@@ -126,4 +126,33 @@ class SimulatorTests(unittest.TestCase):
             self.assertEqual(n['players'],['Spieler 1','Gast'])
         finally:srv.shutdown();srv.server_close()
 
+class PresenceTests(unittest.TestCase):
+    def test_new_lobby_clears_previous_session(self):
+        s=started();s=snap(s,0,sample());s=snap(s,1,sample(id='b'*24));s['run']=9
+        n=core.new_lobby(s,'Host')
+        self.assertEqual(n['run'],9);self.assertEqual(n['seeded'],[True,True]);self.assertEqual(n['pairs'],[]);self.assertEqual(n['badges'],[0,0]);self.assertEqual(n['live'],[None,None]);self.assertEqual(n['observations'],[{},{}]);self.assertNotEqual(n['run_token'],s['run_token']);self.assertFalse(core.lobby_ready(n))
+    def test_disconnect_clears_live_but_does_not_revive_death(self):
+        s=started();s=core.presence(s,0,True,True);s=core.presence(s,1,True,True);s=snap(s,0,sample());s=snap(s,1,sample(id='b'*24));s=snap(s,0,sample(hp=0));self.assertTrue(core.lobby_ready(s))
+        n=core.presence(s,0,True,False);self.assertFalse(core.lobby_ready(n));self.assertIsNone(n['live'][0]);self.assertEqual(n['pairs'][0]['status'],'Tot');self.assertEqual(n['observations'][0]['a'*24]['source'],'offline');self.assertIs(core.presence(n,0,True,False),n)
+    def test_heartbeat_expiry_and_stale_token(self):
+        srv=core.Server(('127.0.0.1',0),core.Handler);srv.token='test';srv.memory_state=started()
+        threading.Thread(target=srv.serve_forever,daemon=True).start()
+        def post(token,game=True):
+            req=urllib.request.Request(f'http://127.0.0.1:{srv.server_port}/state',headers={'Authorization':'test','Content-Type':'application/json'},data=json.dumps(dict(protocol=44,kind='presence',run_token=token,connected=True,game=game)).encode())
+            with urllib.request.urlopen(req,timeout=2) as r:return json.load(r)
+        try:
+            token=srv.get_state()['run_token'];self.assertFalse(post('old')['connected'][1]);n=post(token);self.assertTrue(n['game'][1]);self.assertEqual(post(token)['rev'],n['rev']);srv.expire_guest(srv.guest_seen+9);self.assertFalse(srv.get_state()['connected'][1]);self.assertFalse(srv.get_state()['game'][1]);self.assertTrue(post(token)['connected'][1])
+        finally:srv.shutdown();srv.server_close()
+    def test_closed_game_never_uses_saved_snapshot(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(engine,'save_parent',return_value=pathlib.Path(d)),patch.object(live,'RPC',side_effect=OSError('closed')):
+            p=pathlib.Path(d)/engine.TITLE_FOLDER/'data'/'00000001'/'main';p.parent.mkdir(parents=True);p.write_bytes(b'old')
+            with patch.object(live,'save_snapshot',return_value=sample(source='save')):
+                x=live.Reader().read({});self.assertEqual(x['source'],'waiting');self.assertFalse(x['active']);self.assertEqual(x['mons'],[])
+    def test_running_title_before_starter_is_active(self):
+        class R:
+            def select_y(self):pass
+            def close(self):pass
+        with tempfile.TemporaryDirectory() as d,patch.object(engine,'save_parent',return_value=pathlib.Path(d)),patch.object(live,'RPC',return_value=R()),patch.object(live,'live_party',side_effect=ValueError('no team')):
+            x=live.Reader().read({});self.assertTrue(x['active']);self.assertEqual(x['source'],'waiting')
+
 if __name__=="__main__":unittest.main()

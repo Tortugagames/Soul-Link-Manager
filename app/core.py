@@ -46,6 +46,8 @@ def fresh(n=1):
         'seeded': [False,False],
         'observations': [{},{}],
         'live': [None,None],
+        'connected': [False,False],
+        'game': [False,False],
         'run_token': secrets.token_hex(12),
         'rev': 0,
     }
@@ -58,8 +60,27 @@ def migrate(s):
     s['protocol']=44; s['history']=[]; s.pop('notes',None)
     s.setdefault('seeded',[True,True]) # an existing run is already in progress
     s.setdefault('observations',[{},{}]); s.setdefault('live',[None,None]); s.setdefault('run_token',secrets.token_hex(12))
+    s.setdefault('connected',[False,False]);s.setdefault('game',[False,False])
     return s
 
+def new_lobby(s, name):
+    # New session, same seed/run counter. Never reuse the previous lobby's observations.
+    n=fresh(s['run']);n['players'][0]=name;n['seeded']=s['seeded'][:];n['rev']=s['rev']+1
+    return n
+
+def lobby_ready(s):
+    return all(s.get('connected',[False,False])) and all(s.get('game',[False,False])) and all(s['seeded'])
+
+def presence(s,p,connected,game):
+    game=bool(connected and game and s['seeded'][p]);connected=bool(connected)
+    if s['connected'][p]==connected and s['game'][p]==game and (game or s['live'][p] is None):return s
+    n=copy.deepcopy(s);n['connected'][p]=connected;n['game'][p]=game
+    if not game:
+        n['live'][p]=None
+        # Do not compare HP across a disconnection; keep identity and confirmed deaths.
+        for mon in n['observations'][p].values():mon['source']='offline'
+    n['rev']+=1
+    return n
 
 def load():
     if DATA.exists():
@@ -76,7 +97,7 @@ def persist(s):
 
 
 def archive(s, result=None):
-    n=fresh(s['run']+1); n['players']=s['players'][:]; n['rev']=s['rev']; return n
+    n=fresh(s['run']+1); n['players']=s['players'][:]; n['rev']=s['rev']; n['connected']=s['connected'][:]; return n
 
 
 def record_seed(s,p,token=None):
@@ -139,6 +160,7 @@ def snapshot(s,p,snap):
         if all(members):row['status']='Team' if all(m['party'] for m in members) else 'Box'
     badges=snap.get('badges');candies=snap.get('candies'); play=snap.get('playtime')
     if type(badges)==int and 0<=badges<=8:s['badges'][p]=max(s['badges'][p],badges)
+    if s['connected'][p]:s['game'][p]=True
     s['live'][p]=dict(source=snap['source'],mons=clean,badges=badges if type(badges)==int and 0<=badges<=8 else None,candies=candies if type(candies)==int and 0<=candies<=1998 else None,playtime=play if type(play)==int and 0<=play<=360000000 else None)
     return s
 
@@ -187,6 +209,8 @@ def apply(s, op):
         s['badges'][p] = max(0, min(10, int(op['value'])))
     elif kind == 'name':
         s['players'][p] = op['value'].strip()[:40] or f'Spieler {p+1}'
+    elif kind == 'presence':
+        return presence(s,p,op.get('connected') is True,op.get('game') is True)
     elif kind == 'seed':
         s=record_seed(s,p,op.get('run_token'))
     elif kind == 'snapshot':
@@ -225,6 +249,17 @@ def apply(s, op):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+
+    guest_seen=None
+
+    def expire_guest(self,now=None):
+        now=time.monotonic() if now is None else now
+        with LOCK:
+            state=self.get_state()
+            if self.guest_seen is not None and now-self.guest_seen>8:
+                self.guest_seen=None
+                n=presence(state,1,False,False)
+                if n is not state:self.commit_state(n)
 
     def get_state(self):
         return self.memory_state if hasattr(self, 'memory_state') else STATE
@@ -271,6 +306,13 @@ class Handler(BaseHTTPRequestHandler):
             op['player'] = 1
             with LOCK:
                 state = self.server.get_state()
+                if op.get('kind')=='presence':
+                    # Heartbeats use the current session, not a possibly outdated revision.
+                    if op.get('run_token')!=state['run_token']:return self.reply(200,state)
+                    self.server.guest_seen=time.monotonic() if op.get('connected') is True else None
+                    n=presence(state,1,op.get('connected') is True,op.get('game') is True)
+                    if n is not state:self.server.commit_state(n)
+                    return self.reply(200,self.server.get_state())
                 if op.get('kind')=='seed':
                     if op.get('run_token')!=state['run_token']:return self.reply(409,{'error':'Run hat gewechselt.'})
                     if state['seeded'][1]:return self.reply(200,state) # retry after a lost response

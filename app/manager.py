@@ -193,13 +193,13 @@ class App:
         try: self.cfg=engine.read_config(); self.config_confirmed=bool(self.cfg.get('confirmed_original',False))
         except Exception as e: self.cfg={}; self.config_error=str(e)
         self.appearance=desktop.prefs(); self.collapsed=bool(self.appearance.get('collapsed',False)); self.geometry_job=None; self.stats_player='Beide'; self.settings_tab='general'; self.reader=live.Reader(); self.pending_seed=None; self.seed_receipt=localdata.DATA_DIR/'pending_seed.json'; self.live_status='Warte auf Pokémon Y'; self.live_busy=False; self.live_signature=None; self.live_sample=None; self.sprite_images={}; self.sprite_pending={}; self.normal_geometry=None
-        self.simulation=False; self.bot_connected=False; self.bot_busy=False; self.sim_pause_live=False; self.bot_message='Noch kein Ereignis'; self.sprite_retry={}; self.small_sprites={}
+        self.bot_saved=None;self.game_active=False;self.remote_connected=False; self.simulation=False; self.bot_connected=False; self.bot_busy=False; self.sim_pause_live=False; self.bot_message='Noch kein Ereignis'; self.sprite_retry={}; self.small_sprites={}
         self.local_name=str(self.appearance.get('player_name') or self.s['players'][0]).strip()[:40] or 'Spieler 1'
         self.appearance['player_name']=self.local_name; self.sync_local_identity()
         root.title(desktop.TITLE); root.geometry('1220x820'); root.minsize(850,650); root.configure(bg=C['bg']); root.protocol('WM_DELETE_WINDOW',self.close); desktop.set_icon(root)
         self.restore_geometry(); root.bind('<Configure>',self.queue_geometry,add='+')
         self.apply_styles()
-        self.shell(); self.show('overview'); self.root.after(70,self.drain); self.root.after(1400,self.poll); self.root.after(1000,self.tick)
+        self.shell(); self.show('lobby'); self.root.after(70,self.drain); self.root.after(1400,self.poll); self.root.after(1000,self.tick)
         if self.config_error: self.root.after(100,lambda:DIALOG.showerror('Konfiguration',self.config_error,parent=root))
         if not self.config_confirmed: self.root.after(350,self.autodetect)
         if not localdata.PREVIEW:
@@ -216,10 +216,17 @@ class App:
         brand=tk.Frame(side,bg=C['side']); brand.pack(fill='x',padx=12,pady=(14,8)); raw=base64.b64decode(desktop.ICON_DATA); _,_,_,_,_,_,length,offset=struct.unpack_from('<BBBBHHII',raw,6+16); self.brand_image=tk.PhotoImage(data=base64.b64encode(raw[offset:offset+length])); self.brand_icon=tk.Label(brand,image=self.brand_image,bg=C['side'],bd=0); self.brand_icon.pack(side='left',padx=(3,6)); self.brand=label(brand,'Soul Link',15,bold=True); self.brand.pack(side='left'); self.toggle=Button(brand,'',self.toggle_sidebar,nav=True,icon='menu'); self.toggle.configure(width=38,height=38); self.toggle.compact=True; self.toggle.pack(side='right')
         self.version_label=label(side,'POKÉMON Y  /  V'+VERSION,9,muted=True); self.version_label.pack(fill='x',padx=20,pady=(0,10))
         self.identity=label(side,self.local_name,11,bold=True,wraplength=205); self.identity.pack(fill='x',padx=16,pady=(0,8))
+        self.play_button=Button(side,'Spiel starten',self.quick_launch,accent=True,icon='play');self.play_button.base='#b83d55';self.play_button.hover='#d1536d';self.play_button.configure(height=54);self.play_button.pack(fill='x',padx=12,pady=(0,12))
         self.nav_frame=tk.Frame(side,bg=C['side']); self.nav_frame.pack(fill='x')
-        for k,t,ic in design.NAV:
-            b=Button(self.nav_frame,t,lambda k=k:self.show(k),nav=True,icon=ic); b.pack(fill='x',padx=10,pady=1); self.buttons[k]=b
-        bottom=tk.Frame(side,bg=C['side']); bottom.pack(side='bottom',fill='x',padx=12,pady=10); self.bottom=bottom; self.connection=label(bottom,'Lokal',10,muted=True); self.connection.pack(fill='x',pady=(0,8)); self.reset_button=Button(bottom,'Neuen Run starten',lambda:self.show('randomizer'),icon='shuffle'); self.reset_button.pack(fill='x'); self.update_status=label(bottom,'Version '+VERSION,9,muted=True,wraplength=202); self.update_status.pack(fill='x',pady=(10,5)); self.update_button=Button(bottom,'Update suchen',self.install_update,icon='refresh'); self.update_button.pack(fill='x'); self.no_spoilers=label(bottom,'Nur Organisation · keine Spoiler',9,muted=True,wraplength=202); self.no_spoilers.pack(fill='x',pady=(8,0))
+        nav={k:(t,ic) for k,t,ic in design.NAV}
+        def nav_button(parent,k):
+            t,ic=nav[k];b=Button(parent,t,lambda k=k:self.show(k),nav=True,icon=ic);b.configure(height=34);b.pack(fill='x',padx=7,pady=1);self.buttons[k]=b
+        nav_button(self.nav_frame,'lobby')
+        self.lobby_group=tk.Frame(self.nav_frame,bg=C['card']);self.lobby_group_label=label(self.lobby_group,'LOBBY · RUN',9,muted=True,bold=True);self.lobby_group_label.pack(fill='x',padx=12,pady=(6,2))
+        for k in ('overview','pairs','live','stats','grave'):nav_button(self.lobby_group,k)
+        for k in ('randomizer','settings'):nav_button(self.nav_frame,k)
+        self.refresh_navigation()
+        bottom=tk.Frame(side,bg=C['side']); bottom.pack(side='bottom',fill='x',padx=12,pady=10); self.bottom=bottom; self.connection=label(bottom,'Lokal',10,muted=True); self.connection.pack(fill='x',pady=(0,8)); self.update_status=label(bottom,'Version '+VERSION,9,muted=True,wraplength=202); self.update_status.pack(fill='x',pady=(10,5)); self.update_button=Button(bottom,'Update suchen',self.install_update,icon='refresh'); self.update_button.pack(fill='x')
         self.nav_frame.pack_configure(after=bottom); self.set_sidebar(self.collapsed,save=False)
         main=tk.Frame(self.root,bg=C['bg']); main.pack(side='left',fill='both',expand=True)
         head=tk.Frame(main,bg=C['bg']); head.pack(fill='x',padx=28,pady=(20,15)); self.title=label(head,'',23,bold=True); self.title.pack(side='left'); self.head_status=label(head,'',10,muted=True); self.head_status.pack(side='right')
@@ -248,9 +255,23 @@ class App:
         self.wheel_job=None; steps=int(self.wheel_delta); self.wheel_delta-=steps
         if steps: self.canvas.yview_scroll(steps,'units')
     def announce(self,text): self.toast.config(text=str(text))
+    LOBBY_PAGES=('overview','pairs','live','stats','grave')
+    def lobby_active(self):return bool(self.server or self.remote)
+    def lobby_ready(self):return self.lobby_active() and (not self.remote or self.remote_connected) and core.lobby_ready(self.s)
+    def refresh_navigation(self):
+        if self.lobby_active():
+            if not self.lobby_group.winfo_manager():self.lobby_group.pack(fill='x',padx=6,pady=(3,8),after=self.buttons['lobby'])
+        else:self.lobby_group.pack_forget()
+    def build_waiting(self):
+        b=self.section('Spiel nicht gestartet','Beide Spieler müssen verbunden sein und Pokémon Y gestartet haben. Die Daten werden erst dann angezeigt.')
+        for i in range(2):
+            status='Nicht verbunden' if (self.remote and not self.remote_connected) or not self.s['connected'][i] else 'Seed ausstehend' if not self.s['seeded'][i] else 'Spiel nicht gestartet' if not self.s['game'][i] else 'Spiel aktiv'
+            label(b,f'{self.s["players"][i]} · {status}',11,muted=True).pack(fill='x',pady=6)
+        self.actionrow(b,[('Zur Lobby',lambda:self.show('lobby'),False)])
     def show(self,page):
-        if self.update_busy: return
-        if self.busy and page!=self.page and page in ('randomizer','settings'):return
+        if self.update_busy:return
+        if page in self.LOBBY_PAGES and not self.lobby_active():page='lobby'
+        self.refresh_navigation()
         if self.page in ('randomizer','settings'):
             self.capture_draft()
             if self.setup_dirty and self.config_confirmed and not self.busy:self.save_setup(quiet=True)
@@ -259,11 +280,12 @@ class App:
         self.page=page
         for k,b in self.buttons.items(): b.active=k==page; b.draw()
         for w in self.content.winfo_children(): w.destroy()
-        self.title.config(text={'overview':'Übersicht','pairs':'Soul Links','stats':'Statistiken','randomizer':'Randomizer','lobby':'Lobby','live':'Live-Tracker','grave':'Friedhof','settings':'Einstellungen'}[page]); getattr(self,'build_'+page)(); self.canvas.yview_moveto(0); self.refresh_header()
+        self.title.config(text={'overview':'Übersicht','pairs':'Soul Links','stats':'Statistiken','randomizer':'Randomizer','lobby':'Lobby','live':'Live-Tracker','grave':'Friedhof','settings':'Einstellungen'}[page]); (self.build_waiting if page in self.LOBBY_PAGES and not self.lobby_ready() else getattr(self,'build_'+page))(); self.canvas.yview_moveto(0); self.refresh_header()
     def refresh_header(self):
-        self.head_status.config(text=f'{"TEST · " if self.simulation else ""}Run {self.s["run"]}  ·  {self.local_name}')
+        self.head_status.config(text=f'{"TEST · " if self.simulation else ""}Run {self.s["run"]}  ·  {self.local_name}' if self.lobby_active() else self.local_name)
         self.identity.config(text=f'{self.local_name} · Spieler {self.player+1}')
-        self.connection.config(text='TESTLOBBY · '+('Bot verbunden' if self.bot_connected else 'Bot getrennt') if self.simulation else 'Lobby verbunden' if self.remote else 'Lobby aktiv · Host' if self.server else 'Lokale Sitzung')
+        self.play_button.set_enabled(not self.busy)
+        self.connection.config(text='TESTLOBBY · '+('Bot verbunden' if self.bot_connected else 'Bot getrennt') if self.simulation else ('Lobby verbunden' if self.remote_connected else 'Verbindung unterbrochen') if self.remote else 'Lobby aktiv · Host' if self.server else 'Lokale Sitzung')
     def sync_local_identity(self):
         with core.LOCK:
             if core.STATE['players'][0]!=self.local_name:
@@ -307,8 +329,6 @@ class App:
         for i in range(2):
             f=tk.Frame(b,bg=C['card']); f.pack(fill='x',pady=(5,8)); label(f,s['players'][i],12,bold=True).pack(side='left'); label(f,f'{s["badges"][i]} / 10 Meilensteine  ·  '+('Bereit' if s['ready'][i] else 'Nicht bereit'),10,muted=True).pack(side='right'); bar=tk.Canvas(b,bg=C['card'],height=12,highlightthickness=0); bar.pack(fill='x',pady=(0,8)); bar.bind('<Configure>',lambda e,n=s['badges'][i]:self.progress_segments(e.widget,n))
         self.actionrow(b,[('Fortschritt eintragen',self.progress,False),('Bereit umschalten',lambda:self.act('ready'),False)])
-        b=self.section('Schnellstart','Ein neuer Seed startet den nächsten Run; die alte Challenge wird nicht archiviert.')
-        self.actionrow(b,[('Pokémon starten',self.quick_launch,True),('Neuen Seed erstellen',lambda:self.show('randomizer'),False),('Encounter eintragen',self.encounter,False)])
         self.elapsed=label(b,'',10,muted=True); self.elapsed.pack(fill='x',pady=(14,0)); self.tick_label()
     def progress_segments(self,canvas,value):
         canvas.delete('all'); w=canvas.winfo_width(); step=w/10
@@ -341,7 +361,7 @@ class App:
     def build_live(self):
         b=self.section('Spielverbindung','Automatisch · ausschließlich eigene Pokémon und sichtbare Spieldaten.')
         self.live_label=label(b,self.live_status,11,bold=True);self.live_label.pack(fill='x')
-        label(b,'Für Live-KP einmalig Azahar → Konfiguration → Debug → RPC Server aktivieren und Azahar neu starten. UDP 45987 nicht für andere Geräte freigeben. Ohne RPC werden normale Spielstände gelesen.',9,muted=True,wraplength=690).pack(fill='x',pady=(6,0))
+        label(b,'Azahar → Konfiguration → Debug → RPC Server aktivieren und Azahar neu starten. UDP 45987 nicht für andere Geräte freigeben. Boxen und weitere Daten werden nach Speichern aktualisiert.',9,muted=True,wraplength=690).pack(fill='x',pady=(6,0))
         self.live_cards=[]
         for i in range(2):
             info=self.s['live'][i] or {}; mons=info.get('mons',[]); team=[m for m in mons if m['party']]; boxes=[m for m in mons if not m['party']]
@@ -385,15 +405,20 @@ class App:
     def live_tick(self):
         self.root.after(1800,self.live_tick)
         if self.simulation and self.sim_pause_live:return
-        if self.busy or self.live_busy or self.net_busy or self.pending_seed or (not self.remote and self.player!=0) or not self.config_confirmed or not self.s['seeded'][self.player]:return
+        if not self.lobby_active() or self.busy or self.live_busy or self.net_busy or self.pending_seed or (not self.remote and self.player!=0) or not self.config_confirmed or not self.s['seeded'][self.player]:return
         self.live_busy=True; token=self.s['run_token']; player=self.player; cfg=dict(self.cfg); reader=self.reader
         def fail(e):
-            self.live_busy=False; self.live_sample=None;self.live_status='Warte auf gültigen Spielstand / RPC';self.update_live_label()
+            self.live_busy=False
+            if reader is not self.reader or not self.lobby_active():return
+            self.live_sample=None;self.live_status='Spiel nicht gestartet / RPC';self.game_active=False;self.publish_presence();self.update_live_label()
         def done(snap):
             self.live_busy=False
-            if self.busy or self.net_busy or reader is not self.reader or token!=self.s['run_token'] or player!=self.player:return
+            if not self.lobby_active() or self.busy or self.net_busy or reader is not self.reader or token!=self.s['run_token'] or player!=self.player:return
             self.live_status={'live':'Azahar verbunden · Live-Team','save':'Spielstand verbunden · nach Speichern aktualisiert','waiting':snap.get('detail','Warte auf Pokémon Y / RPC')}[snap['source']];self.update_live_label()
-            if snap['source']=='waiting':self.live_sample=None;return
+            active=snap.pop('active',snap['source']!='waiting');changed=active!=self.game_active;self.game_active=active
+            if changed:self.publish_presence()
+            if snap['source']=='waiting':self.live_sample=None;self.live_signature=None;return
+            if not active or self.net_busy:return
             signature=json.dumps(snap,sort_keys=True,ensure_ascii=False)
             # Two matching reads before making irreversible changes; no resubmission of unchanged data.
             if self.live_sample!=(token,player,signature):self.live_sample=(token,player,signature);return
@@ -408,12 +433,13 @@ class App:
         b=self.section('Gemeinsame Lobby','Verwendet dasselbe LAN oder ein privates VPN (z. B. Tailscale). Keine öffentliche Portfreigabe.')
         self.lobby_label=label(b,getattr(self,'lobby_text','Keine Verbindung eingerichtet.'),10,wraplength=650); self.lobby_label.pack(fill='x',pady=8)
         if not self.simulation:self.actionrow(b,[('Lobby hosten',self.host,True),('Lobby beitreten',self.join,False),('Trennen',self.disconnect,False)])
-        for i in range(2):label(b,self.s['players'][i]+' · '+('Seed bereit' if self.s['seeded'][i] else 'Seed ausstehend'),10,muted=True).pack(fill='x',pady=2)
+        if self.lobby_active():
+            for i in range(2):label(b,self.s['players'][i]+' · '+('Nicht verbunden' if not self.s['connected'][i] else 'Seed ausstehend' if not self.s['seeded'][i] else 'Spiel aktiv' if self.s['game'][i] else 'Spiel nicht gestartet'),10,muted=True).pack(fill='x',pady=2)
         if not self.simulation:self.actionrow(b,[('Lobby-Code kopieren',self.copy_code,False)])
         else:self.actionrow(b,[('Simulator öffnen',lambda:self.switch_settings('developer'),True)])
     def build_randomizer(self):
         b=self.section('Neuen Seed generieren')
-        self.job_status=label(b,getattr(self,'job_text','Bereit.'),10,muted=True,wraplength=650); self.job_status.pack(fill='x',pady=(3,6)); self.job_bar=ttk.Progressbar(b,maximum=100,value=getattr(self,'job_pct',0)); self.job_bar.pack(fill='x'); self.gen_button=Button(b,'Neuen Seed erstellen & Spielstand löschen',self.generate,accent=True); self.gen_button.pack(fill='x',pady=(12,5)); self.gen_button.set_enabled(not self.busy); self.actionrow(b,[('Pokémon Y starten',self.launch,False)])
+        self.job_status=label(b,getattr(self,'job_text','Bereit.'),10,muted=True,wraplength=650); self.job_status.pack(fill='x',pady=(3,6)); self.job_bar=ttk.Progressbar(b,maximum=100,value=getattr(self,'job_pct',0)); self.job_bar.pack(fill='x'); self.gen_button=Button(b,'Neuen Seed erstellen',self.generate,accent=True); self.gen_button.pack(fill='x',pady=(12,5)); self.gen_button.set_enabled(not self.busy)
         b=self.section('Schnellstart & Superbonbons')
         available=engine.TEMPLATE.is_file()
         self.template_enabled=tk.BooleanVar(value=available and self.cfg.get('use_template',False))
@@ -572,16 +598,18 @@ class App:
         if self.remote and self.s['seeded'][1]:return self.announce('Der Host muss zuerst den nächsten gemeinsamen Run starten.')
         if not self.config_confirmed:self.open_paths();return self.announce('Bitte Einrichtung prüfen.')
         if not self.save_setup():return
-        c=dict(self.cfg); target=pathlib.Path(c['saveParent'])/engine.TITLE_FOLDER
-        if not DIALOG.askyesno('Neuen Run starten?',f'Neue ROM erstellen und Spielstand endgültig löschen?\n{target}\nAlte Run-Details werden gelöscht. Cheats bleiben unverändert.',parent=self.root):return
-        self.busy=True; self.set_job(3,'Prüfe Voraussetzungen …'); self.gen_button.set_enabled(False);self.refresh_template_controls();self.generation_token=self.s['run_token']
+        c=dict(self.cfg)
+        if not DIALOG.askyesno('Neuen Seed erstellen','Neuen Seed erstellen?',parent=self.root):return
+        self.generation_cfg=c;self.game_active=False;self.publish_presence()
+        self.busy=True;self.play_button.set_enabled(False); self.set_job(3,'Prüfe Voraussetzungen …'); self.gen_button.set_enabled(False);self.refresh_template_controls();self.generation_token=self.s['run_token']
         def run():return str(engine.generate(c,lambda n,m:self.q.put((self.set_job,(n,m)))))
         self.worker(run,self.generated,self.job_error)
     def set_job(self,pct,text):
         self.job_pct=pct; self.job_text=text; self.announce(text)
         if self.page=='randomizer': self.job_bar.configure(value=pct); self.job_status.config(text=text)
     def generated(self,data):
-        self.busy=False; self.reader=live.Reader();self.live_signature=None;self.live_sample=None
+        if self.net_busy:self.root.after(100,lambda:self.generated(data));return
+        self.busy=False;self.play_button.set_enabled(True); self.reader=live.Reader();self.live_signature=None;self.live_sample=None;self.game_active=False
         if self.page=='randomizer':self.gen_button.set_enabled(True);self.refresh_template_controls()
         if self.s['run_token']!=self.generation_token:
             return self.error('Run gewechselt','ROM erstellt, aber der gemeinsame Run wurde inzwischen geändert. Bitte mit dem Host abgleichen; Azahar wurde nicht gestartet.')
@@ -593,7 +621,9 @@ class App:
         elif self.act('seed',run_token=self.generation_token):self.after_seed()
     def after_seed(self):
         self.set_job(100,'Neue ROM und Run bereit.')
-        if self.cfg.get('auto_launch'):self.worker(lambda:engine.launch(dict(self.cfg)),lambda _:self.announce('Azahar gestartet.'),lambda e:self.error('ROM fertig – Start fehlgeschlagen',e))
+        c=dict(getattr(self,'generation_cfg',self.cfg))
+        if self.setup_dirty and self.config_confirmed:self.save_setup(quiet=True)
+        if c.get('auto_launch'):self.worker(lambda:engine.launch(c),lambda _:self.announce('Azahar gestartet.'),lambda e:self.error('ROM fertig – Start fehlgeschlagen',e))
     def retry_seed(self):
         if self.net_busy or self.busy or not self.pending_seed:return
         remote,token=self.pending_seed
@@ -615,8 +645,9 @@ class App:
                 raise
         self.worker(send,ok,fail)
     def job_error(self,e):
-        self.busy=False; self.set_job(0,str(e));
+        self.busy=False;self.play_button.set_enabled(True); self.set_job(0,str(e));
         if self.page=='randomizer': self.gen_button.set_enabled(True); self.refresh_template_controls()
+        if self.setup_dirty and self.config_confirmed:self.save_setup(quiet=True)
         self.error('Randomizer',e)
     def launch(self):
         if localdata.PREVIEW or self.simulation:return self.announce('Bitte Pokémon Y wie gewohnt in Azahar starten.')
@@ -665,11 +696,11 @@ class App:
     def toggle_sidebar(self):self.set_sidebar(not self.collapsed)
     def set_sidebar(self,collapsed,save=True):
         self.collapsed=collapsed; self.side.configure(width=68 if collapsed else 238)
-        for b in [*self.buttons.values(),self.reset_button,self.update_button]:b.compact=collapsed; b.draw()
+        for b in [*self.buttons.values(),self.play_button,self.update_button]:b.compact=collapsed; b.draw()
         if collapsed:
-            self.brand_icon.pack_forget(); self.brand.pack_forget(); self.version_label.pack_forget(); self.identity.pack_forget(); self.connection.pack_forget(); self.update_status.pack_forget(); self.no_spoilers.pack_forget()
+            self.lobby_group_label.pack_forget();self.brand_icon.pack_forget(); self.brand.pack_forget(); self.version_label.pack_forget(); self.identity.pack_forget(); self.connection.pack_forget(); self.update_status.pack_forget()
         else:
-            self.brand_icon.pack(side='left',padx=(3,6),before=self.toggle); self.brand.pack(side='left',before=self.toggle); self.version_label.pack(fill='x',padx=20,pady=(0,10),before=self.nav_frame); self.identity.pack(fill='x',padx=16,pady=(0,14),before=self.nav_frame); self.connection.pack(fill='x',pady=(0,8),before=self.reset_button); self.update_status.pack(fill='x',pady=(10,5),before=self.update_button); self.no_spoilers.pack(fill='x',pady=(8,0))
+            self.lobby_group_label.pack(fill='x',padx=12,pady=(6,2),before=self.buttons['overview']);self.brand_icon.pack(side='left',padx=(3,6),before=self.toggle); self.brand.pack(side='left',before=self.toggle); self.version_label.pack(fill='x',padx=20,pady=(0,10),before=self.play_button); self.identity.pack(fill='x',padx=16,pady=(0,14),before=self.play_button); self.connection.pack(fill='x',pady=(0,3),before=self.update_button); self.update_status.pack(fill='x',pady=(3,5),before=self.update_button)
         if save:self.persist_geometry()
     def set_theme(self,name):
         if name not in design.THEMES or self.busy or self.net_busy or getattr(self,'detect_busy',False) or self.update_check_busy:return
@@ -764,38 +795,57 @@ class App:
             if kind=='snapshot':self.announce(str(e))
             else:self.error('Aktion',e)
             return False
+    def publish_presence(self):
+        if not self.server:return
+        with core.LOCK:
+            state=self.get_host_state();n=core.presence(state,0,True,self.game_active)
+            if self.simulation:n=core.presence(n,1,self.bot_connected,self.bot_connected and n['seeded'][1])
+            if n is not state:self.commit_host_state(n)
+        if n!=self.s:self.accept(copy.deepcopy(n))
     def accept(self,n):
-        prev=self.s; self.s=core.migrate(n); n=self.s; self.refresh_header()
+        prev=self.s; was_ready=self.lobby_ready(); self.s=core.migrate(n); n=self.s; self.refresh_header()
+        ready=self.lobby_ready()
         if n['run_token']!=prev['run_token']:
-            self.reader=live.Reader();self.live_sample=None;self.live_signature=None
-        if self.page=='pairs':
+            self.reader=live.Reader();self.live_sample=None;self.live_signature=None;self.game_active=False
+        if self.page in self.LOBBY_PAGES and (was_ready!=ready or not ready):
+            if was_ready!=ready or n.get('connected')!=prev.get('connected') or n.get('game')!=prev.get('game') or n.get('seeded')!=prev.get('seeded') or n.get('players')!=prev.get('players'):self.show(self.page)
+        elif self.page=='pairs':
             self.pair_tree.sync(n)
-        elif self.page=='lobby' and (n['seeded']!=prev['seeded'] or n['run_token']!=prev['run_token'] or n['players']!=prev['players']):self.show('lobby')
+        elif self.page=='lobby' and (n['seeded']!=prev['seeded'] or n['run_token']!=prev['run_token'] or n['players']!=prev['players'] or n['connected']!=prev['connected'] or n['game']!=prev['game']):self.show('lobby')
         elif self.page in ('overview','stats','grave','live') and any(n.get(k)!=prev.get(k) for k in ('run','pairs','badges','players','ready','live') if self.page in ('stats','live') or k!='live'):
             old=self.canvas.yview()[0]; self.show(self.page); self.root.update_idletasks(); self.canvas.yview_moveto(old)
         if self.simulation:self.refresh_bot_controls()
-        if n['run']==prev['run']:
+        if ready and n['run_token']==prev['run_token']:
             known={x['area'] for x in prev['pairs'] if x['status']=='Tot'}; new=[x['area'] for x in n['pairs'] if x['status']=='Tot' and x['area'] not in known]
             if new: self.root.bell(); self.announce('Soul Link verloren: '+', '.join(new))
     def poll(self):
         if self.pending_seed and self.remote and not self.net_busy and not self.busy:
             self.retry_seed()
-        elif self.remote and not self.net_busy and not self.busy:
+        elif self.remote and not self.net_busy:
             remote=self.remote; self.net_busy=True
             def ok(n):
                 self.net_busy=False
                 if self.remote!=remote:return
-                if n['rev']!=self.s['rev'] or n['run']!=self.s['run']: self.accept(n)
+                recovered=not self.remote_connected;self.remote_connected=True
+                if n!=self.s:self.accept(n)
+                if recovered and self.page in self.LOBBY_PAGES:self.show(self.page)
                 self.connection.config(text='Lobby verbunden')
                 if self.s['players'][1]!=self.local_name:self.act('name',value=self.local_name)
-            def fail(e): self.net_busy=False; self.connection.config(text='Verbindung unterbrochen')
-            self.worker(lambda:self.request(remote),ok,fail)
+            def fail(e):
+                self.net_busy=False;was_connected=self.remote_connected;self.remote_connected=False;self.live_signature=None;self.live_sample=None
+                self.connection.config(text='Verbindung unterbrochen')
+                if was_connected and self.page in self.LOBBY_PAGES:self.show(self.page)
+            op=dict(kind='presence',protocol=44,run_token=self.s['run_token'],connected=True,game=self.game_active)
+            self.worker(lambda:self.request(remote,op),ok,fail)
         elif not self.remote and not self.busy:
+            if self.server:
+                if not self.simulation:self.server.expire_guest()
+                self.publish_presence()
             with core.LOCK: n=copy.deepcopy(self.get_host_state())
             if n['rev']!=self.s['rev']: self.accept(n)
         self.root.after(1400,self.poll)
     def tick_label(self):
-        if self.page=='overview' and hasattr(self,'elapsed'): self.elapsed.config(text='Dauer seit Runstart: '+duration(time.time()-self.s['start']))
+        if self.page=='overview' and hasattr(self,'elapsed') and self.elapsed.winfo_exists(): self.elapsed.config(text='Dauer seit Runstart: '+duration(time.time()-self.s['start']))
     def tick(self): self.tick_label(); self.root.after(1000,self.tick)
     def encounter(self):
         a=DIALOG.askstring('Encounter','Gebiet wie beim Partner eingeben:',parent=self.root)
@@ -845,16 +895,16 @@ class App:
         if self.server or self.remote or self.busy or self.net_busy or self.pending_seed:return self.announce('Bitte echte Lobby und laufende Vorgänge zuerst beenden.')
         try:
             server=core.Server(('127.0.0.1',0),core.Handler); server.token=secrets.token_urlsafe(18)
-            n=core.fresh();n['players']=[self.local_name,'Bot'];n['seeded'][0]=True
+            n=core.fresh();n['players']=[self.local_name,'Bot'];n['seeded'][0]=True;n['connected'][0]=True
             server.memory_state=n
-            self.server=server;self.simulation=True;self.bot_connected=False;self.sim_pause_live=False;self.bot_message='Testlobby gestartet. Bot verbinden.';self.player=0
+            self.server=server;self.bot_saved=None;self.game_active=False;self.simulation=True;self.bot_connected=False;self.sim_pause_live=False;self.bot_message='Testlobby gestartet. Bot verbinden.';self.player=0
             threading.Thread(target=server.serve_forever,daemon=True).start()
             self.reader=live.Reader();self.live_signature=None;self.live_sample=None;self.s=copy.deepcopy(n);self.lobby_text='Lokale Testlobby · keine echten Run-Daten';self.root.title(desktop.TITLE+' · TEST')
             self.show('settings')
         except Exception as e:self.error('Testlobby',e)
     def stop_simulation(self):
         if not self.simulation or self.bot_busy or self.net_busy or self.busy:return
-        self.server.shutdown();self.server.server_close();self.server=None;self.simulation=False;self.bot_connected=False;self.sim_pause_live=False;self.player=0
+        self.server.shutdown();self.server.server_close();self.server=None;self.game_active=False;self.simulation=False;self.bot_connected=False;self.sim_pause_live=False;self.player=0
         self.reader=live.Reader();self.live_sample=None;self.live_signature=None;self.sync_local_identity();self.lobby_text='Keine Verbindung eingerichtet.';self.root.title(desktop.TITLE);self.show(self.page or 'overview');self.announce('Testsitzung verworfen. Echter Run wiederhergestellt.')
     def build_developer(self):
         b=self.section('Lobby-Simulator','Separater Test-Run im Arbeitsspeicher. Dein echtes Spiel kann gelesen werden, ROM, Spielstand und echter Tracker werden nicht verändert.')
@@ -884,12 +934,12 @@ class App:
     def toggle_bot(self):
         if not self.simulation or self.bot_busy:return
         if self.bot_connected:
-            self.bot_connected=False;self.bot_message='Bot-Verbindung getrennt. Keine neuen Bot-Anfragen.';self.show('settings');return
+            self.bot_saved=(self.s['run_token'],copy.deepcopy(self.s['live'][1]));self.bot_connected=False;self.publish_presence();self.bot_message='Bot-Verbindung getrennt. Keine neuen Bot-Anfragen.';self.show('settings');return
         self.bot_event('connect')
     def simulate_host_seed(self):
         if not self.simulation or self.bot_busy or self.net_busy:return
         if self.act('seed'):
-            self.sim_pause_live=True;self.live_status='Test: Host-Runwechsel simuliert';self.bot_message='Neuer Test-Run. Bot muss seinen Seed bestätigen.';self.show('settings')
+            self.bot_saved=None;self.sim_pause_live=True;self.game_active=True;self.publish_presence();self.live_status='Test: Host-Runwechsel simuliert';self.bot_message='Neuer Test-Run. Bot muss seinen Seed bestätigen.';self.show('settings')
     def bot_event(self,kind):
         if not self.simulation or self.bot_busy:return
         if kind!='connect' and not self.bot_connected:return self.announce('Bot zuerst verbinden.')
@@ -902,7 +952,11 @@ class App:
                 n=self.request(remote)
                 if n['run_token']!=token:raise ValueError('Test-Run hat gewechselt.')
                 op=core.bot_operation(n,kind,species=species,name=name,area=area,ident=ident)
-                try:return self.request(remote,op)
+                try:
+                    result=self.request(remote,op)
+                    if kind=='connect' and self.bot_saved and self.bot_saved[0]==token and self.bot_saved[1] and result['seeded'][1]:
+                        result=self.request(remote,dict(kind='snapshot',protocol=44,rev=result['rev'],run_token=token,snapshot=self.bot_saved[1]))
+                    return result
                 except ValueError as e:
                     if 'Stand geändert' not in str(e):raise
             raise ValueError('Test-Ereignis: zu viele Revisionskonflikte.')
@@ -912,7 +966,7 @@ class App:
             if kind=='connect':self.bot_connected=True
             self.bot_message={'connect':'Bot verbunden','catch':'Fang übertragen','level':'Level übertragen','evolve':'Entwicklung übertragen','move':'Teamwechsel übertragen','ko':'K. o. übertragen','badge':'Orden übertragen','seed':'Bot-Seed bestätigt'}[kind]
             with core.LOCK:n=copy.deepcopy(self.get_host_state())
-            self.accept(n);self.announce(self.bot_message)
+            self.accept(n);self.publish_presence();self.announce(self.bot_message)
             if kind=='connect' and self.page=='settings' and self.settings_tab=='developer':self.show('settings')
             else:self.refresh_bot_controls()
         def fail(e):
@@ -943,7 +997,10 @@ class App:
         if self.remote or self.server or self.busy or self.net_busy:return
         try:
             self.player=0;self.sync_local_identity()
-            self.server=core.Server(('0.0.0.0',8765),core.Handler); self.server.token=secrets.token_urlsafe(18); threading.Thread(target=self.server.serve_forever,daemon=True).start(); self.player=0; ips=socket.gethostbyname_ex(socket.gethostname())[2]; self.lobby_text='Host-IP: '+', '.join(ips)+'\nPort 8765\nLobby-Code: '+self.server.token; self.copy_code(); self.show('lobby')
+            self.server=core.Server(('0.0.0.0',8765),core.Handler); self.server.token=secrets.token_urlsafe(18);self.game_active=False;self.reader=live.Reader();self.live_sample=None;self.live_signature=None
+            with core.LOCK:
+                n=core.new_lobby(core.STATE,self.local_name);n['connected'][0]=True;self.commit_host_state(n);self.s=copy.deepcopy(n)
+            threading.Thread(target=self.server.serve_forever,daemon=True).start(); self.player=0; ips=socket.gethostbyname_ex(socket.gethostname())[2]; self.lobby_text='Host-IP: '+', '.join(ips)+'\nPort 8765\nLobby-Code: '+self.server.token; self.copy_code(); self.show('lobby')
         except Exception as e:
             if self.server:self.server.server_close(); self.server=None
             self.error('Lobby',e)
@@ -959,7 +1016,7 @@ class App:
         if not token:return
         remote=('http://'+addr.strip()+':8765',token.strip()); self.net_busy=True
         def ok(n):
-            self.net_busy=False; self.remote=remote; self.player=1; self.s=core.migrate(n); self.reader=live.Reader();self.live_signature=None;self.live_sample=None;self.lobby_text='Verbunden mit '+addr; self.show('lobby')
+            self.net_busy=False; self.remote=remote; self.remote_connected=True;self.game_active=False;self.player=1; self.s=core.migrate(n); self.reader=live.Reader();self.live_signature=None;self.live_sample=None;self.lobby_text='Verbunden mit '+addr; self.show('lobby')
             try:
                 receipt=json.loads(self.seed_receipt.read_text(encoding='utf-8'))
                 if receipt=={'host':remote[0],'run_token':self.s['run_token']}:self.pending_seed=(remote,self.s['run_token']);self.retry_seed()
@@ -970,8 +1027,14 @@ class App:
         if self.simulation:return self.stop_simulation()
         if self.net_busy or self.busy:return
         self.pending_seed=None
-        if self.server:self.server.shutdown(); self.server.server_close(); self.server=None
-        if self.remote:self.remote=None; self.s=copy.deepcopy(core.STATE)
+        if self.server:
+            self.server.shutdown();self.server.server_close();self.server=None
+            with core.LOCK:self.commit_host_state(core.new_lobby(core.STATE,self.local_name))
+        if self.remote:
+            remote=self.remote;token=self.s['run_token']
+            self.worker(lambda:self.request(remote,dict(kind='presence',protocol=44,run_token=token,connected=False,game=False)),lambda _:None,lambda _:None)
+            self.remote=None; self.s=copy.deepcopy(core.STATE)
+        self.remote_connected=False;self.game_active=False
         self.player=0;self.sync_local_identity();self.reader=live.Reader();self.live_signature=None;self.live_sample=None; self.lobby_text='Keine Verbindung eingerichtet.'; self.show('lobby')
     def update_ui(self,text,button='Update suchen',enabled=True):
         self.update_status.config(text=text); self.update_button.label=button; self.update_button.set_enabled(enabled)
@@ -1022,7 +1085,10 @@ class App:
         if self.setup_dirty and self.config_confirmed:self.save_setup(quiet=True)
         if self.net_busy:return DIALOG.showinfo('Lobby','Eine Synchronisation läuft gerade.',parent=self.root)
         if self.bot_busy:return self.announce('Bitte Bot-Ereignis abwarten.')
-        if self.server:self.server.shutdown(); self.server.server_close()
+        if self.server:
+            self.server.shutdown();self.server.server_close()
+            if not self.simulation:
+                with core.LOCK:self.commit_host_state(core.new_lobby(core.STATE,self.local_name))
         self.persist_geometry(); self.root.destroy()
 
 if __name__=='__main__':
@@ -1040,6 +1106,8 @@ if __name__=='__main__':
     try:
         localdata.prepare(choose=choose_old)
         core.STATE=core.load()
+        if not localdata.PREVIEW and (core.STATE['pairs'] or any(core.STATE['live']) or any(core.STATE['connected']) or any(core.STATE['badges']) or any(core.STATE['observations'])):
+            core.STATE=core.new_lobby(core.STATE,core.STATE['players'][0]);core.persist(core.STATE)
         if localdata.PREVIEW and not core.STATE['seeded'][0]:
             core.STATE['seeded'][0]=True;core.persist(core.STATE)
         root.deiconify(); App(root); root.update_idletasks()

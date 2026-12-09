@@ -1,6 +1,15 @@
-# Soul Link Manager 4.4.1 – Lobby-Simulator
+# Soul Link Manager 4.4.2 – Lobby-Ansichten
 
 Update über den Manager. Beide echten Spieler sollten dieselbe Version verwenden.
+
+## Neu in 4.4.2
+
+- Großer roter Spiel-starten-Button direkt unter dem Spielerprofil. Die Übersicht enthält keinen Schnellstart mehr.
+- Lobby, Randomizer und Einstellungen sind immer erreichbar. Übersicht, Soul Links, Live-Tracker, Statistiken und Friedhof erscheinen als farblich abgesetzte Lobby-Gruppe erst bei einer aktiven Lobby.
+- Neue echte Lobby: leere Sitzungsdaten mit unverändertem Run-Zähler und Seed-Status. Beim Schließen der Lobby bzw. des Managers werden ihre Daten verworfen. Ein Seed-Wechsel erhöht den Run-Zähler wie bisher. Die isolierte Testlobby bleibt von echten Daten getrennt.
+- Die Lobby-Ansichten zeigen erst Daten, wenn beide Spieler verbunden, ihre Seeds bereit und die Spiele aktiv sind. Bei Spielende/RPC-Verlust wird der Live-Stand entfernt; bei Gast-Ausfall greift zusätzlich ein Heartbeat-Timeout von acht Sekunden. Bei Wiederverbindung innerhalb derselben Lobby bleiben bestätigte Fang-/Todesereignisse erhalten. Ohne gültigen RPC-Prozessnachweis werden keine alten Spielstände als laufendes Spiel angezeigt.
+- Bot-Simulator unterstützt dieselbe Sichtbarkeitslogik; getrennte Bots können ihren simulierten Bestand beim Wiederverbinden übertragen.
+- Kompakte Seed-Bestätigung ohne Pfadtext; erfolgreicher Seed-Wechsel setzt weiterhin den Spielstand zurück. Während der Generierung sind Randomizer und Einstellungen navigierbar. Der laufende Vorgang verwendet unveränderliche Pfad-/Optionseinstellungen; Änderungen gelten erst danach. Keine parallele ROM-Erstellung oder Spielstarts.
 
 ## Neu in 4.4.1
 
