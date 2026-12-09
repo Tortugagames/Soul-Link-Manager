@@ -226,6 +226,17 @@ def apply(s, op):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
+    def get_state(self):
+        return self.memory_state if hasattr(self, 'memory_state') else STATE
+
+    def commit_state(self, n):
+        global STATE
+        if hasattr(self, 'memory_state'):
+            self.memory_state = n
+        else:
+            persist(n)
+            STATE = n
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -246,10 +257,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return self.reply(403, {'error': 'Lobby-Code falsch'})
         with LOCK:
-            self.reply(200, STATE)
+            self.reply(200, self.server.get_state())
 
     def do_POST(self):
-        global STATE
         if not self.allowed():
             return self.reply(403, {'error': 'Lobby-Code falsch'})
         try:
@@ -260,15 +270,51 @@ class Handler(BaseHTTPRequestHandler):
             if op.get('protocol')!=44:raise ValueError('Beide Manager müssen V4.4 verwenden.')
             op['player'] = 1
             with LOCK:
+                state = self.server.get_state()
                 if op.get('kind')=='seed':
-                    if op.get('run_token')!=STATE['run_token']:return self.reply(409,{'error':'Run hat gewechselt.'})
-                    if STATE['seeded'][1]:return self.reply(200,STATE) # retry after a lost response
-                elif op.get('run_token')!=STATE['run_token'] or op['rev'] != STATE['rev']:
+                    if op.get('run_token')!=state['run_token']:return self.reply(409,{'error':'Run hat gewechselt.'})
+                    if state['seeded'][1]:return self.reply(200,state) # retry after a lost response
+                elif op.get('run_token')!=state['run_token'] or op['rev'] != state['rev']:
                     return self.reply(409, {'error': 'Stand geändert. Bitte erneut versuchen.'})
-                n = apply(STATE, op)
-                persist(n)
-                STATE = n
-                self.reply(200, STATE)
+                n = apply(state, op)
+                self.server.commit_state(n)
+                self.reply(200, self.server.get_state())
         except Exception as e:
             self.reply(400, {'error': str(e) or 'Ungültige Aktion'})
 
+
+
+def bot_operation(s,kind,*,species='',name='',area='',ident=None):
+    """Create the same protocol payload as a guest. Synthetic data only."""
+    from live import LOCATIONS
+    op=dict(protocol=44,player=1,rev=s['rev'],run_token=s['run_token'])
+    if kind=='connect':return dict(op,kind='name',value='Bot')
+    if kind=='seed':return dict(op,kind='seed')
+    if not s['seeded'][1]:raise ValueError('Bot-Seed zuerst bestätigen.')
+    info=copy.deepcopy(s['live'][1] or {});mons=info.get('mons',[])
+    m=next((x for x in mons if x['id']==ident),None)
+    if kind in ('catch','evolve'):
+        try:species=int(species)
+        except (ValueError,TypeError):raise ValueError('Pokémon-ID 1–721 eingeben.')
+        name=str(name).strip()[:32]
+        if not 1<=species<=721 or not name:raise ValueError('Pokémon-ID und Name prüfen.')
+    if kind=='catch':
+        loc=next((k for k,v in LOCATIONS.items() if v==area),None)
+        if loc is None:raise ValueError('Fanggebiet auswählen.')
+        if any(LOCATIONS.get(x['location'])==area for x in mons):raise ValueError('Bot hat hier bereits ein Pokémon gefangen.')
+        party=sum(x['party'] for x in mons)<6
+        mons.append(dict(id=secrets.token_hex(12),species=species,name=name,location=loc,party=party,hp=20 if party else None,maxhp=20 if party else None,level=5 if party else None,shiny=False))
+    elif kind=='badge':
+        info['badges']=min(8,s['badges'][1]+1)
+    elif kind in ('level','evolve','move','ko'):
+        if m is None:raise ValueError('Bot-Pokémon auswählen.')
+        if kind=='evolve':m.update(species=species,name=name)
+        elif kind=='move':
+            party=not m['party']
+            if party and sum(x['party'] for x in mons)>=6:raise ValueError('Bot-Team ist voll.')
+            m.update(party=party,hp=20 if party else None,maxhp=20 if party else None,level=5 if party else None)
+        elif not m['party']:raise ValueError('Pokémon muss im Team sein.')
+        elif kind=='level':m['level']=min(100,m['level']+1)
+        else:m['hp']=0
+    else:raise ValueError('Unbekanntes Bot-Ereignis.')
+    return dict(op,kind='snapshot',snapshot=dict(source='live',mons=mons,badges=info.get('badges',min(8,s['badges'][1])),candies=info.get('candies'),playtime=info.get('playtime')))

@@ -1,14 +1,17 @@
-# Soul Link Manager 4.4.0 – Entwicklungsstand
+# Soul Link Manager 4.4.1 – Lobby-Simulator
 
-Dieser Entwicklungsbranch ist **nicht** das stabile Update. Der echte Azahar-Livezugriff muss unter Windows geprüft werden. Der stabile V4.3-Branch bleibt unverändert.
+Update über den Manager. Beide echten Spieler sollten dieselbe Version verwenden.
 
-## Isolierter Test
+## Neu in 4.4.1
 
-Das separat gepackte Testarchiv enthält `DEV_PREVIEW`, startet mit `Start_Testversion.bat`, nutzt `%LOCALAPPDATA%\SoulLinkManager-Dev44` und kopiert beim ersten Start nur die lokale Konfiguration aus dem stabilen Profil. Die eigentliche ROM, Spielstände, Startvorlage, Tracker, Windows-Verknüpfung und Cheats der stabilen Installation werden nicht verändert. ROM-Generierung, Lobby, Updater und Startmenü-Reparatur sind in diesem Testmodus gesperrt. Die normale V4.3 bleibt installierbar und kann parallel laufen. Nach dem Test kann der separate Ordner gelöscht werden.
+- Einstellungen → Allgemein: lokaler Spielername, automatische Synchronisation beim Beitritt und nach einer Namensänderung. Host ist immer Spieler 1, Gast immer Spieler 2.
+- Einstellungen → Entwickler: lokale Testlobby starten, Bot verbinden und Bot-Seed bestätigen. Fang, Level, Entwicklung, Team/Box, Orden, K. o. und Host-Runwechsel simulieren. Der Bot benutzt dieselbe HTTP-Schnittstelle wie ein Gast (Loopback, zufälliger Port). Trennen simuliert das Ausbleiben weiterer Bot-Anfragen.
+- Testdaten liegen ausschließlich im Arbeitsspeicher. Echte ROM, Spielstand, Vorlage und Tracker werden nicht verändert. Echter Live-Tracker kann während des Tests Spielerdaten lesen; nach einem simulierten Host-Runwechsel werden alte Spieldaten nicht erneut eingelesen. Beenden der Testlobby stellt den echten Run wieder her.
+- Soul-Link-Liste mit separaten Sprites für beide Pokémon, sofern eine Art-ID bekannt ist. Manuelle Einträge ohne eindeutige Art-ID haben einen Platzhalter; Sprites benötigen beim ersten Laden eine Internetverbindung.
 
-1. Test-ZIP in einen **neuen Ordner** entpacken und `Start_Testversion.bat` starten.
-2. Pokémon Y wie gewohnt in Azahar starten. Im Live-Tracker wird bei unterstützter RPC-Schnittstelle das Team erkannt. Einmalig unter Azahar-Konfiguration → Debug → RPC Server aktivieren und Azahar neu starten. UDP-Port 45987 niemals für andere Geräte freigeben; der Azahar-RPC-Server bindet an alle IPv4-Schnittstellen und unterstützt auch Schreiboperationen, die unser Manager nicht nutzt. Windows-Firewall für eingehende RPC-Verbindungen aus dem Netzwerk nicht öffnen.
-3. Normal im Spiel speichern. Prüfen, ob die Boxen, Orden und die gespeicherte Spielzeit erscheinen. Bei fehlender Verbindung den genauen Status aus dem Live-Tracker und die Azahar-Version melden.
+## Azahar
+
+RPC Server unter Konfiguration → Debug aktivieren und Azahar neu starten. UDP 45987 nicht für andere Geräte freigeben. Der Manager liest nur eigene Pokémon. Boxen, Orden und Spielzeit können nach normalem Speichern aktualisiert werden.
 
 ## Implementierter Entwicklungsstand
 

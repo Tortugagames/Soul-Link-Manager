@@ -1,4 +1,4 @@
-import json, struct, tempfile, pathlib, threading, urllib.request, urllib.error, unittest
+import copy, json, struct, tempfile, pathlib, threading, urllib.request, urllib.error, unittest
 from unittest.mock import patch
 import core, engine, live, startsave
 from test_manager import synthetic_save
@@ -84,4 +84,46 @@ class StateTests(unittest.TestCase):
                 a=post(kind='seed',run_token=token);b=post(kind='seed',run_token=token);self.assertEqual(a,b);self.assertEqual(b['run'],2);self.assertEqual(b['seeded'],[True,True]);self.assertEqual(json.loads(core.DATA.read_text())['run'],2)
             finally:srv.shutdown();srv.server_close();core.STATE=before
 
-if __name__=='__main__':unittest.main()
+
+class SimulatorTests(unittest.TestCase):
+    def test_isolated_http_bot_lifecycle(self):
+        original=copy.deepcopy(core.STATE)
+        with tempfile.TemporaryDirectory() as d,patch.object(core,'DATA',pathlib.Path(d)/'tracker.json'):
+            core.persist(original); before=core.DATA.read_bytes()
+            srv=core.Server(('127.0.0.1',0),core.Handler);srv.token='test';srv.memory_state=core.fresh();srv.memory_state['seeded'][0]=True
+            threading.Thread(target=srv.serve_forever,daemon=True).start()
+            def event(kind,**kw):
+                url=f'http://127.0.0.1:{srv.server_port}/state'; headers={'Authorization':'test','Content-Type':'application/json'}
+                with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=2) as r:n=json.load(r)
+                data=core.bot_operation(n,kind,**kw)
+                with urllib.request.urlopen(urllib.request.Request(url,headers=headers,data=json.dumps(data).encode()),timeout=2) as r:return json.load(r)
+            try:
+                self.assertEqual(event('connect')['players'][1],'Bot')
+                n=event('seed');self.assertEqual(event('seed'),n)
+                with core.LOCK:srv.commit_state(snap(srv.get_state(),0,sample()))
+                n=event('catch',species=448,name='Lucario',area='Route 2');ident=n['pairs'][0]['ids'][1];self.assertEqual(n['pairs'][0]['status'],'Team')
+                n=event('level',ident=ident);self.assertEqual(n['live'][1]['mons'][0]['level'],6)
+                n=event('evolve',ident=ident,species=25,name='Pikachu');self.assertEqual(n['pairs'][0]['mons'][1],'Pikachu')
+                n=event('move',ident=ident);self.assertEqual(n['pairs'][0]['status'],'Box');n=event('move',ident=ident);self.assertEqual(n['pairs'][0]['status'],'Team')
+                self.assertEqual(event('badge')['badges'][1],1)
+                n=event('ko',ident=ident);self.assertEqual(n['pairs'][0]['death_player'],1);self.assertEqual(n['pairs'][0]['status'],'Tot')
+                with core.LOCK:srv.commit_state(op(srv.get_state(),'seed',0,run_token=n['run_token']))
+                self.assertEqual(event('seed')['run'],2);self.assertEqual(srv.get_state()['pairs'],[])
+                self.assertEqual(core.STATE,original);self.assertEqual(core.DATA.read_bytes(),before)
+            finally:srv.shutdown();srv.server_close()
+    def test_bot_validation(self):
+        s=started()
+        for kw in [dict(species=0,name='A',area='Route 2'),dict(species=25,name='',area='Route 2'),dict(species=25,name='A',area='unbekannt')]:
+            with self.assertRaises(ValueError):core.bot_operation(s,'catch',**kw)
+        with self.assertRaises(ValueError):core.bot_operation(s,'ko',ident='a'*24)
+    def test_role_from_http_not_client(self):
+        s=core.fresh();srv=core.Server(('127.0.0.1',0),core.Handler);srv.token='test';srv.memory_state=s
+        threading.Thread(target=srv.serve_forever,daemon=True).start()
+        try:
+            data=json.dumps(dict(protocol=44,kind='name',value='Gast',player=0,rev=s['rev'],run_token=s['run_token'])).encode()
+            req=urllib.request.Request(f'http://127.0.0.1:{srv.server_port}/state',headers={'Authorization':'test','Content-Type':'application/json'},data=data)
+            with urllib.request.urlopen(req,timeout=2) as r:n=json.load(r)
+            self.assertEqual(n['players'],['Spieler 1','Gast'])
+        finally:srv.shutdown();srv.server_close()
+
+if __name__=="__main__":unittest.main()
