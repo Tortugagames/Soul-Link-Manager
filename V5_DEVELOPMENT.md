@@ -10,9 +10,10 @@ This branch is not an installable V5 release yet.
 - Offline state strips presence and live snapshots; durable run/death/assignment data stays.
 - Fresh-view projection hides stale living tracked pairs without erasing durable identities.
 - Shared seed job domain model: prepare, install, commit or rollback. No game files touched by this model.
+- V5 HTTP service and client: authenticated fixed membership, local host storage, guest cache, timeout, reconnect/session epoch, live readiness, idempotent shared-seed acknowledgments and active deletion notice. Loopback integration tests; not connected to Tk yet.
 
 ## Integration checklist (not yet implemented)
-- Host/guest HTTP protocol upgrade, authenticated membership and explicit deletion notification; auto reconnect with host-address edit.
+- Wire V5 HTTP service into the manager and implement host-address edit; deletion notification when a host deletes while offline still needs a discovery/revocation mechanism.
 - Lobby list, create/name, resume, join, leave, host-only delete using existing V4.6 design. Keep native Windows caption and theme.
 - Host autosave + guest cache on accepted state; handle corrupt/missing files visibly; never overwrite existing tracker on startup.
 - Bind each lobby to its own local ROM and save profile. Verify safe Azahar profile switching; block start/reset if paths do not belong to selected lobby. Do not copy personal ROMs into GitHub.

@@ -252,6 +252,18 @@ class LobbyStore:
             backup.unlink(missing_ok=True)
 
 
+    def apply_remote_deletion(self, lobby_id, owner):
+        """Apply an authenticated host's deletion notice to this guest cache."""
+        with _LOCK:
+            row = self.load(lobby_id)
+            if row["role"] != "guest" or row["owner"] != owner:
+                raise PermissionError("Löschmeldung passt nicht zur Gast-Lobby.")
+            path, backup, deleted = self._paths(lobby_id)
+            _write(deleted, {"id": lobby_id, "owner": owner, "deleted": time.time()})
+            path.unlink(missing_ok=True)
+            backup.unlink(missing_ok=True)
+
+
 def start_seed_job(state):
     """Durable two-party coordination; no ROM or save side effects here."""
     if not all(state["connected"]) or any(state["game"]) or any(state["generating"]):
