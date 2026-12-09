@@ -1,0 +1,66 @@
+import copy, hashlib, json, os, pathlib, tempfile, unittest
+from unittest.mock import patch
+import localdata, updater
+
+class MigrationTests(unittest.TestCase):
+    def test_in_place_and_no_resurrection(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d); root=base/'program'; root.mkdir(); dest=base/'userdata'
+            (root/'config.json').write_text('{"rom":"local","candy_stacks":2}'); (root/'tracker.json').write_text('{"run":3}'); (root/'start_template.bin').write_bytes(b'template')
+            self.assertEqual(len(localdata.prepare(root,dest)),3)
+            self.assertEqual((dest/'config.json').read_bytes(),(root/'config.json').read_bytes()); self.assertEqual((dest/'tracker.json').read_bytes(),(root/'tracker.json').read_bytes())
+            (dest/'start_template.bin').unlink(); (dest/'config.json').write_text('{"rom":"updated"}')
+            self.assertEqual(localdata.prepare(root,dest),[]); self.assertFalse((dest/'start_template.bin').exists()); self.assertEqual(json.loads((dest/'config.json').read_text())['rom'],'updated')
+    def test_sibling_and_fresh_profiles(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d); old=base/'SoulLinkManager_v4_1'; old.mkdir(); (old/'manager.py').touch(); (old/'config.json').write_text('{"rom":"mine"}'); root=base/'new'; root.mkdir()
+            self.assertEqual(localdata.prepare(root,base/'user1'),['config.json'])
+            unrelated=base/'other_pc'/'app'; unrelated.mkdir(parents=True)
+            self.assertEqual(localdata.prepare(unrelated,base/'user2'),[]); self.assertFalse((base/'user2'/'config.json').exists())
+    def test_no_overwrite_existing_profile(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=pathlib.Path(d); root=base/'root'; root.mkdir(); dest=base/'user'; dest.mkdir(); (root/'config.json').write_text('{"rom":"old"}'); (dest/'config.json').write_text('{"rom":"new"}'); self.assertEqual(localdata.prepare(root,dest),[]); self.assertEqual(json.loads((dest/'config.json').read_text())['rom'],'new')
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); self.root=pathlib.Path(self.tmp.name); self.app=self.root/'app'; self.app.mkdir()
+        self.files={n:b'# test\n' for n in updater.REQUIRED}; self.files['version.py']=b"VERSION = '4.3.0'\n"; self.manifest={'version':'4.3.0','files':{n:hashlib.sha256(b).hexdigest() for n,b in self.files.items()}}
+        for n in updater.REQUIRED:(self.app/n).write_text('# old\n')
+        (self.root/'config.json').write_text('private'); (self.root/'RandomizedSeed.cxi').write_text('ROM'); (self.root/'tracker.json').write_text('tracker')
+    def get(self,url,limit):
+        if url.endswith('update.json'):return json.dumps(self.manifest).encode()
+        return self.files[url.rsplit('/',1)[1]]
+    def test_version_check(self):
+        self.assertEqual(updater.check(self.get)['version'],'4.3.0'); self.manifest['version']=updater.VERSION; self.assertIsNone(updater.check(self.get))
+    def test_integrity(self):
+        self.files['manager.py']=b'corrupt'
+        with self.assertRaises(ValueError):updater.stage(self.manifest,self.root,self.get)
+        self.assertEqual((self.app/'manager.py').read_text(),'# old\n'); self.assertEqual(list(self.root.glob('.slm-update-*')),[])
+    def test_forbid_private_and_traversal(self):
+        for n in ('../config.json','config.json','config.py','nested/manager.py'):
+            m=copy.deepcopy(self.manifest); m['files'][n]='0'*64
+            with self.assertRaises(ValueError):updater.check_manifest(m)
+    def test_install_rollback(self):
+        work=updater.stage(self.manifest,self.root,self.get); updater.swap(self.root,work)
+        self.assertEqual((self.app/'manager.py').read_bytes(),self.files['manager.py']); self.assertEqual((self.root/'config.json').read_text(),'private'); self.assertEqual((self.root/'tracker.json').read_text(),'tracker'); self.assertEqual((self.root/'RandomizedSeed.cxi').read_text(),'ROM')
+        updater.rollback(self.root,work); self.assertEqual((self.app/'manager.py').read_text(),'# old\n')
+    def test_unmanaged_data_not_removed(self):
+        (self.app/'save.bin').write_text('private'); work=updater.stage(self.manifest,self.root,self.get)
+        with self.assertRaises(ValueError):updater.swap(self.root,work)
+        self.assertEqual((self.app/'save.bin').read_text(),'private')
+    def test_helper_failed_start(self):
+        work=updater.stage(self.manifest,self.root,self.get)
+        class Failed:
+            def poll(self):return 1
+        with patch.object(updater,'wait_parent'),patch.object(updater.subprocess,'Popen',return_value=Failed()) as popen,patch.object(updater,'notify'):
+            self.assertEqual(updater.helper(self.root,work,123),1); self.assertEqual(popen.call_count,2)
+        self.assertEqual((self.app/'manager.py').read_text(),'# old\n'); self.assertEqual((self.root/'config.json').read_text(),'private')
+    def test_helper_success(self):
+        work=updater.stage(self.manifest,self.root,self.get)
+        def launch(*args,**kw):
+            pathlib.Path(kw['env']['SLM_UPDATE_READY']).touch(); return object()
+        with patch.object(updater,'wait_parent'),patch.object(updater.subprocess,'Popen',side_effect=launch):
+            self.assertEqual(updater.helper(self.root,work,123),0)
+        self.assertEqual((self.app/'manager.py').read_bytes(),self.files['manager.py']); self.assertFalse(work.exists())
+
+if __name__=='__main__':unittest.main()

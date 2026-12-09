@@ -1,0 +1,12 @@
+{
+  "version": "4.2.0",
+  "files": {
+    "manager.py": "c770871c70781f954547b96141c224af1aeb766437fff9b1cf4ade5ef0a523d7",
+    "core.py": "c12780f45b83c9cef6f43eb2f63ac2b039824a404fe4aec2ef46d941a7587a18",
+    "engine.py": "77f0889e2722794d24e47a91ac9066467b762e13d1e6396513036dfbe527adca",
+    "startsave.py": "c7c02936018f837714ec131c5dc972e671df6bdad19f7f989f11c60750df778c",
+    "localdata.py": "dbdf471c9fe5b5161cf34959a277f79a901115ebf6ce623c54cc6bd57dd4ea12",
+    "updater.py": "134fed31d1720109bc8cff90052e2b53c6e5f6c6e663f8fe13fa533b42b1b6ff",
+    "version.py": "78919cbec059cf62e7d97386a204db4235a92a42ef3ff72262b7f2febfe64750"
+  }
+}
