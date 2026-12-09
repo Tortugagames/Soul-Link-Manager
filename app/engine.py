@@ -139,18 +139,36 @@ def assert_closed(c):
     if running_emulators(c): raise RuntimeError('Azahar ist noch geöffnet. Schließe den Emulator vollständig und versuche es erneut.')
 
 
+def template_metadata():
+    return TEMPLATE.with_suffix('.metadata')
+
+
+def read_save_metadata(path):
+    no_links(path)
+    if not path.is_file() or path.stat().st_size != 16:
+        raise ValueError('Azahar-Spielstand-Metadaten fehlen oder sind ungültig. Bitte vor der Starterwahl normal im Spiel speichern und die Vorlage erneut übernehmen.')
+    data=path.read_bytes()
+    if not int.from_bytes(data[:4],'little') or data[12] not in (0,1):
+        raise ValueError('Ungültige Azahar-Spielstand-Metadaten.')
+    return data
+
+
 def import_start_template(c, source):
     closed_c=assert_closed(c)
     source=clean_path(source); no_links(source); no_links(TEMPLATE)
     if not source.is_file() or source.stat().st_size!=startsave.SIZE:
         raise ValueError('Wähle die normale, im Spiel gespeicherte main-Datei vor der Starterwahl.')
     data=source.read_bytes(); startsave.validate(data)
+    metadata=read_save_metadata(source.parent.parent/'00000001.metadata')
+    no_links(template_metadata())
+    startsave.atomic_bytes(template_metadata(),metadata)
     startsave.atomic_bytes(TEMPLATE,data)
 
 
 def remove_start_template():
     """Remove only the manager-owned template, never the active game save."""
-    no_links(TEMPLATE); no_links(CONFIG)
+    no_links(TEMPLATE); no_links(CONFIG); no_links(template_metadata())
+    if template_metadata().exists() and not template_metadata().is_file(): raise ValueError('Vorlagen-Metadaten sind keine normale Datei.')
     if TEMPLATE.exists() and not TEMPLATE.is_file():
         raise ValueError('Startvorlage ist keine normale Datei.')
     if CONFIG.is_file():
@@ -159,6 +177,7 @@ def remove_start_template():
         c.update(use_template=False,candy_stacks=0)
         atomic_json(CONFIG,c)
     TEMPLATE.unlink(missing_ok=True)
+    template_metadata().unlink(missing_ok=True)
 
 
 def generate(c, progress=lambda *args:None, runner=subprocess.run, closed=assert_closed):
@@ -166,11 +185,15 @@ def generate(c, progress=lambda *args:None, runner=subprocess.run, closed=assert
     c=validate(c)
     out=Path(c['output']); dest=out/DEST; target=Path(c['saveParent'])/TITLE_FOLDER
     closed(c); assert_save_safe(target)
-    prepared=None
+    prepared=None; metadata=None
     if c.get('use_template'):
         no_links(TEMPLATE)
         if not TEMPLATE.is_file() or TEMPLATE.stat().st_size!=startsave.SIZE: raise ValueError('Startvorlage fehlt oder ist ungültig. Bitte neu importieren. Alter Spielstand unverändert.')
         prepared=startsave.prepare(TEMPLATE.read_bytes(),c.get('candy_stacks',2))
+        # Old versions only stored main. Recover format info from the existing Y archive if available.
+        meta=template_metadata()
+        metadata=read_save_metadata(meta if meta.exists() else target/'data'/'00000001.metadata')
+        if not meta.exists(): startsave.atomic_bytes(meta,metadata)
     if shutil.disk_usage(out).free < Path(c['rom']).stat().st_size: raise RuntimeError('Zu wenig freier Speicher für eine neue ROM.')
     progress(15,'Randomizer erstellt die neue ROM …')
     committed=False
@@ -195,6 +218,8 @@ def generate(c, progress=lambda *args:None, runner=subprocess.run, closed=assert
                 closed(c); assert_save_safe(target)
                 folder=target/'data'/'00000001'; folder.mkdir(parents=True,exist_ok=False)
                 no_links(folder); startsave.atomic_bytes(folder/'main',prepared)
+                startsave.atomic_bytes(folder.parent/'00000001.metadata',metadata)
+                if (folder.parent/'00000001.metadata').read_bytes()!=metadata: raise RuntimeError('Metadaten konnten nicht vollständig geschrieben werden.')
                 if (folder/'main').read_bytes()!=prepared: raise RuntimeError('Startvorlage konnte nicht vollständig geschrieben werden.')
     except Exception as e:
         if committed: raise RuntimeError(f'Neue ROM wurde bereits ersetzt; Reset nicht vollständig abgeschlossen. Azahar NICHT starten. {e}') from e

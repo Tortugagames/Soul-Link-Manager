@@ -27,6 +27,7 @@ class EngineTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup); self.root=pathlib.Path(self.temp.name)
         self.parent=self.root/'sdmc'/'title'/'00040000'; self.target=self.parent/'00055e00'; self.target.mkdir(parents=True); (self.target/'main').write_text('old save'); self.other=self.parent/'00055d00'; self.other.mkdir(); (self.other/'main').write_text('other save')
+        self.metadata=struct.pack('<IIIB3x',0x100000,8,8,0); (self.target/'data').mkdir(); (self.target/'data'/'00000001.metadata').write_bytes(self.metadata)
         self.cheat=self.root/'cheats.txt'; self.cheat.write_text('leave me alone'); self.output=self.root/'output'; self.output.mkdir(); self.dest=self.output/engine.DEST; self.dest.write_bytes(b'old ROM');
         self.c={'jar':str(self.root/'PokeRandoZX.jar'),'rom':str(self.root/'Pokemon Y.cxi'),'settings':str(self.root/'test.rnqs'),'java':str(self.root/'java.exe'),'azahar':str(self.root/'azahar.exe'),'output':str(self.output),'saveParent':str(self.target)}
         for k in ('jar','settings','java','azahar'):pathlib.Path(self.c[k]).write_bytes(b'test')
@@ -40,12 +41,28 @@ class EngineTests(unittest.TestCase):
     def test_template_restore(self):
         template=self.root/'start_template.bin';template.write_bytes(synthetic_save());self.c.update(use_template=True,candy_stacks=2)
         with patch.object(engine,'TEMPLATE',template):engine.generate(self.c,runner=self.runner,closed=lambda c:None)
+        self.assertEqual((self.target/'data'/'00000001.metadata').read_bytes(),self.metadata); self.assertEqual(template.with_suffix('.metadata').read_bytes(),self.metadata)
         actual=(self.target/'data'/'00000001'/'main').read_bytes();self.assertEqual(actual,startsave.prepare(template.read_bytes(),2));self.assertFalse((self.target/'main').exists());self.assertEqual(self.cheat.read_text(),'leave me alone')
+    def test_missing_metadata_keeps_old_save(self):
+        template=self.root/'start_template.bin';template.write_bytes(synthetic_save());self.c.update(use_template=True,candy_stacks=0)
+        (self.target/'data'/'00000001.metadata').unlink()
+        with patch.object(engine,'TEMPLATE',template):
+            with self.assertRaises(ValueError):engine.generate(self.c,runner=self.runner,closed=lambda c:None)
+        self.assertEqual(self.dest.read_bytes(),b'old ROM');self.assertTrue(self.target.exists())
+    def test_import_metadata_and_reuse_after_reset(self):
+        template=self.root/'start_template.bin'; folder=self.target/'data'/'00000001';folder.mkdir();source=folder/'main';source.write_bytes(synthetic_save())
+        with patch.object(engine,'TEMPLATE',template),patch.object(engine,'assert_closed'):
+            engine.import_start_template(self.c,source)
+            self.assertEqual(template.with_suffix('.metadata').read_bytes(),self.metadata)
+            (self.target/'data'/'00000001.metadata').unlink();self.c.update(use_template=True,candy_stacks=0)
+            engine.generate(self.c,runner=self.runner,closed=lambda c:None)
+        self.assertEqual((self.target/'data'/'00000001.metadata').read_bytes(),self.metadata)
     def test_remove_template_preserves_game_and_other_config(self):
         template=self.root/'start_template.bin';template.write_bytes(synthetic_save())
+        template.with_suffix('.metadata').write_bytes(self.metadata)
         config=self.root/'config.json';config.write_text(json.dumps({**self.c,'use_template':True,'candy_stacks':2,'auto_launch':False}))
         with patch.object(engine,'TEMPLATE',template),patch.object(engine,'CONFIG',config):engine.remove_start_template()
-        self.assertFalse(template.exists()); saved=json.loads(config.read_text());self.assertFalse(saved['use_template']);self.assertEqual(saved['candy_stacks'],0);self.assertEqual(saved['rom'],self.c['rom']);self.assertFalse(saved['auto_launch']);self.assertEqual((self.target/'main').read_text(),'old save');self.assertEqual(self.dest.read_bytes(),b'old ROM');self.assertEqual(self.cheat.read_text(),'leave me alone')
+        self.assertFalse(template.with_suffix('.metadata').exists()); self.assertFalse(template.exists()); saved=json.loads(config.read_text());self.assertFalse(saved['use_template']);self.assertEqual(saved['candy_stacks'],0);self.assertEqual(saved['rom'],self.c['rom']);self.assertFalse(saved['auto_launch']);self.assertEqual((self.target/'main').read_text(),'old save');self.assertEqual(self.dest.read_bytes(),b'old ROM');self.assertEqual(self.cheat.read_text(),'leave me alone')
     def test_no_candies_when_unchecked(self):
         template=self.root/'start_template.bin';template.write_bytes(synthetic_save());self.c.update(use_template=True,candy_stacks=0)
         with patch.object(engine,'TEMPLATE',template):engine.generate(self.c,runner=self.runner,closed=lambda c:None)

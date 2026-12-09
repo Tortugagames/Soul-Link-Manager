@@ -221,6 +221,8 @@ class App:
         self.template_check.configure(state='normal' if available and not self.busy else 'disabled')
         self.candy_check.configure(state='normal' if active and not self.busy else 'disabled')
         self.template_reset.set_enabled(available and not self.busy)
+        if available and not engine.template_metadata().is_file():
+            self.template_status.configure(text='Ältere Vorlage · Azahar-Metadaten werden beim Reset geprüft',fg=C['warn']); return
         self.template_status.configure(text=('Startvorlage gespeichert' if active else 'Startvorlage vorhanden · deaktiviert' if available else 'Keine Startvorlage gespeichert'),fg=C['green'] if active else C['muted'])
     def template_changed(self):
         self.refresh_template_controls(); self.mark_draft()
