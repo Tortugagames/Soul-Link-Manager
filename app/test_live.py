@@ -1,0 +1,87 @@
+import json, struct, tempfile, pathlib, threading, urllib.request, urllib.error, unittest
+from unittest.mock import patch
+import core, engine, live, startsave
+from test_manager import synthetic_save
+
+# Independent reference encryption permutation table (PKHeX BlockPosition + inverse).
+PERM=('0123','0132','0213','0312','0231','0321','1023','1032','2013','3012','2031','3021','1203','1302','2103','3102','2301','3201','1230','1320','2130','3120','2310','3210')
+INV=(0,1,2,4,3,5,6,7,12,18,13,19,8,10,14,20,16,22,9,11,15,21,17,23)
+def fixture(sv=0,species=25,hp=17,location=12,party=True,ec_low=1234,pid=0x9a8b7c6d):
+    ec=(sv<<13)|ec_low; raw=bytearray(260)
+    struct.pack_into('<I',raw,0,ec);struct.pack_into('<H',raw,8,species);struct.pack_into('<I',raw,12,0x87654321);struct.pack_into('<I',raw,0x18,pid)
+    raw[0x40:0x40+12]='Pika12'.encode('utf-16-le');struct.pack_into('<H',raw,0xda,location);raw[0xdf]=25
+    struct.pack_into('<H',raw,6,sum(struct.unpack('<112H',raw[8:232]))&0xffff)
+    raw[0xec]=15;struct.pack_into('<HH',raw,0xf0,hp,30)
+    shuffled=b''.join(raw[8+56*int(k):8+56*(int(k)+1)] for k in PERM[INV[sv%24]])
+    return bytes(raw[:8])+bytes(live.crypt(shuffled,ec))+(bytes(live.crypt(raw[232:],ec)) if party else b'')
+
+def sample(id='a'*24,area=12,hp=10,name='Pikachu',species=25,party=True,source='live'):
+    return dict(source=source,mons=[dict(id=id,location=area,name=name,species=species,party=party,hp=hp if party else None,maxhp=20 if party else None,level=5 if party else None)],badges=1,candies=1998,playtime=300)
+
+def op(s,kind,p=0,**kw):return core.apply(s,dict(kind=kind,player=p,**kw))
+def snap(s,p,sample):return op(s,'snapshot',p,run_token=s['run_token'],snapshot=sample)
+def started():
+    s=core.fresh();s=op(s,'seed',0,run_token=s['run_token']);return op(s,'seed',1,run_token=s['run_token'])
+
+class DecodeTests(unittest.TestCase):
+    def test_all_shuffle_values(self):
+        for sv in range(32):
+            with self.subTest(sv=sv):
+                m=live.decode(fixture(sv),party=True);self.assertEqual((m['species'],m['name'],m['location'],m['level'],m['hp'],m['maxhp']),(25,'Pika12',12,15,17,30))
+    def test_corrupt(self):
+        b=bytearray(fixture(3));b[100]^=1
+        with self.assertRaises(ValueError):live.decode(b,party=True)
+    def test_stable_identity_evolution(self):
+        self.assertEqual(live.decode(fixture(species=25),party=True)['id'],live.decode(fixture(species=26),party=True)['id'])
+    def test_save_team_box(self):
+        b=bytearray(synthetic_save());b[startsave.PARTY_COUNT]=1;b[0x14200:0x14200+260]=fixture(5);b[0x22600:0x22600+232]=fixture(8,species=26,party=False,ec_low=3456)
+        b[0x420c]=7;struct.pack_into('<HBB',b,0x1800,2,3,4)
+        for i,pos,n,meta in startsave.blocks():struct.pack_into('<IHH',b,meta,n,i,startsave.crc(b[pos:pos+n]))
+        x=live.save_snapshot(b);self.assertEqual(len(x['mons']),2);self.assertEqual(x['badges'],3);self.assertEqual(x['playtime'],7384);self.assertEqual([m['party'] for m in x['mons']],[True,False])
+    def test_rpc_only_party_ranges(self):
+        class Fake:
+            def select_y(self):pass
+            def read(self,addr,n):
+                if addr==live.PARTY and n==232:return fixture(7)[:232]
+                if addr==live.PARTY+344 and n==22:return fixture(7)[232:254]
+                if addr in [live.PARTY+i*live.STRIDE for i in range(1,6)] and n==232:return bytes(232)
+                raise AssertionError((addr,n))
+        self.assertEqual(live.live_party(Fake())[0]['hp'],17)
+        with patch.object(live.RPC,'__init__',return_value=None):
+            r=live.RPC()
+            with self.assertRaises(ValueError):r.read(live.PARTY+232,112)
+
+class StateTests(unittest.TestCase):
+    def test_pair_and_death(self):
+        s=started();s=snap(s,0,sample());s=snap(s,1,sample(id='b'*24,name='B',species=26));self.assertEqual(s['pairs'][0]['status'],'Team');s=snap(s,0,sample(hp=0));self.assertEqual(s['pairs'][0]['status'],'Tot');s=snap(s,0,sample(hp=10));self.assertEqual(s['pairs'][0]['status'],'Tot')
+    def test_evolution(self):
+        s=snap(started(),0,sample());s=snap(s,0,sample(species=26,name='Raichu'));self.assertEqual(len(s['pairs']),1);self.assertEqual(s['pairs'][0]['mons'][0],'Raichu')
+    def test_source_change_not_death(self):
+        s=snap(started(),0,sample());s=snap(s,0,sample(hp=0,source='save'));self.assertNotEqual(s['pairs'][0]['status'],'Tot')
+    def test_missing_not_death(self):
+        s=snap(started(),0,sample());s=snap(s,0,dict(source='live',mons=[]));self.assertNotEqual(s['pairs'][0]['status'],'Tot')
+    def test_ambiguous_area(self):
+        s=started();a=sample();a['mons']+=sample(id='b'*24)['mons'];s=snap(s,0,a);self.assertEqual(s['pairs'],[])
+    def test_failed_encounter_not_overwritten(self):
+        s=op(started(),'encounter',0,area='Route 2',name='FEHLGESCHLAGEN');s=snap(s,0,sample());self.assertEqual(s['pairs'][0]['mons'][0],'FEHLGESCHLAGEN')
+    def test_seed_and_token(self):
+        s=started();old=s['run_token'];s=snap(s,0,sample());s=op(s,'seed',0,run_token=old);self.assertEqual(s['run'],2);self.assertEqual(s['pairs'],[]);self.assertEqual(s['observations'],[{},{}]);self.assertEqual(s['seeded'],[True,False]);self.assertEqual(s['history'],[])
+        with self.assertRaises(ValueError):op(s,'snapshot',1,run_token=old,snapshot=sample())
+        s=op(s,'seed',1,run_token=s['run_token']);n=op(s,'seed',1,run_token=s['run_token']);self.assertEqual(n['run'],2);self.assertEqual(n['seeded'],[True,True])
+    def test_migration_removes_history_and_notes(self):
+        s=core.fresh(6);s['history']=[{'pairs':[{'mons':['secretold','old']}]}];s['notes']='old note';n=core.migrate(s);self.assertEqual(n['run'],6);self.assertEqual(n['history'],[]);self.assertNotIn('notes',n);self.assertNotIn('secretold',json.dumps(n))
+    def test_lobby_retry_and_old_token(self):
+        before=core.STATE
+        with tempfile.TemporaryDirectory() as d,patch.object(core,'DATA',pathlib.Path(d)/'tracker.json'):
+            core.STATE=started();old=core.STATE['run_token'];core.STATE=op(core.STATE,'seed',0,run_token=old);token=core.STATE['run_token']
+            srv=core.Server(('127.0.0.1',0),core.Handler);srv.token='test';threading.Thread(target=srv.serve_forever,daemon=True).start()
+            def post(**kw):
+                req=urllib.request.Request(f'http://127.0.0.1:{srv.server_port}/state',headers={'Authorization':'test','Content-Type':'application/json'},data=json.dumps(dict(protocol=44,rev=-1,**kw)).encode())
+                with urllib.request.urlopen(req,timeout=2) as r:return json.load(r)
+            try:
+                with self.assertRaises(urllib.error.HTTPError) as e:post(kind='seed',run_token=old)
+                self.assertEqual(e.exception.code,409)
+                a=post(kind='seed',run_token=token);b=post(kind='seed',run_token=token);self.assertEqual(a,b);self.assertEqual(b['run'],2);self.assertEqual(b['seeded'],[True,True]);self.assertEqual(json.loads(core.DATA.read_text())['run'],2)
+            finally:srv.shutdown();srv.server_close();core.STATE=before
+
+if __name__=='__main__':unittest.main()

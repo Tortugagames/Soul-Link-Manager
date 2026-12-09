@@ -35,47 +35,118 @@ COLORS = {
 
 def fresh(n=1):
     return {
+        'protocol': 44,
         'run': n,
         'start': time.time(),
         'players': ['Spieler 1', 'Spieler 2'],
         'badges': [0, 0],
         'ready': [False, False],
         'pairs': [],
-        'notes': '',
-        'history': [],
+        'history': [], # compatibility with older clients; always empty
+        'seeded': [False,False],
+        'observations': [{},{}],
+        'live': [None,None],
+        'run_token': secrets.token_hex(12),
         'rev': 0,
     }
 
 
+def migrate(s):
+    # Keep only the run counter and current run; remove legacy archives permanently.
+    s=copy.deepcopy(s)
+    s['run']=max(1,int(s.get('run',1)),len(s.get('history',[]))+1)
+    s['protocol']=44; s['history']=[]; s.pop('notes',None)
+    s.setdefault('seeded',[True,True]) # an existing run is already in progress
+    s.setdefault('observations',[{},{}]); s.setdefault('live',[None,None]); s.setdefault('run_token',secrets.token_hex(12))
+    return s
+
+
 def load():
     if DATA.exists():
-        return json.loads(DATA.read_text(encoding='utf-8-sig'))
+        raw=json.loads(DATA.read_text(encoding='utf-8-sig')); s=migrate(raw)
+        if s!=raw: persist(s)
+        return s
     return fresh()
-
-
-STATE = load()
 
 
 def persist(s):
     from engine import atomic_json
+    DATA.parent.mkdir(parents=True,exist_ok=True)
     atomic_json(DATA, s)
 
 
-def archive(s, result):
-    h = dict(
-        run=s['run'], players=s['players'][:], badges=s['badges'][:],
-        duration=round(time.time() - s['start']), start=s['start'], ended=time.time(), pairs=copy.deepcopy(s['pairs']),
-        notes=s['notes'], result=result,
-    )
-    n = fresh(s['run'] + 1)
-    n['players'] = s['players'][:]
-    n['history'] = s['history'] + [h]
-    n['rev'] = s['rev']
-    return n
+def archive(s, result=None):
+    n=fresh(s['run']+1); n['players']=s['players'][:]; n['rev']=s['rev']; return n
 
+
+def record_seed(s,p,token=None):
+    # Host starts a shared run; each player must generate one local seed for it.
+    # In a local session only the selected player's seed is relevant.
+    if token is not None and token!=s['run_token']:raise ValueError('Run hat gewechselt.')
+    if p==1 and s['seeded'][1]:return s # idempotent retry, never starts host's next run
+    if s['seeded'][p]:s=archive(s)
+    s['seeded'][p]=True; s['observations'][p]={};s['live'][p]=None
+    return s
+
+
+def snapshot(s,p,snap):
+    from live import area_name
+    if not s['seeded'][p]:return s
+    if snap.get('source') not in ('save','live'):raise ValueError('Unbekannte Datenquelle')
+    mons=snap.get('mons');
+    if not isinstance(mons,list) or len(mons)>936:raise ValueError('Ungültiger Pokémon-Bestand')
+    obs=s['observations'][p]; clean=[]; seen=set(); source=snap['source']
+    # Ambiguous multiple Pokémon in an area are left for explicit correction.
+    area_counts={}
+    for candidate in mons:
+        loc=candidate.get('location'); area=area_name(loc) if type(loc)==int else None
+        if area:area_counts[area]=area_counts.get(area,0)+1
+    for m in mons:
+        ident=m.get('id'); species=m.get('species'); loc=m.get('location'); name=m.get('name')
+        if not isinstance(ident,str) or len(ident)!=24 or any(c not in '0123456789abcdef' for c in ident) or ident in seen or type(species)!=int or not 1<=species<=721 or type(loc)!=int or not 0<=loc<=65535 or not isinstance(name,str) or not name.strip() or len(name)>32:raise ValueError('Ungültiges Pokémon')
+        seen.add(ident); hp=m.get('hp'); maxhp=m.get('maxhp'); level=m.get('level'); party=m.get('party') is True
+        if party and (type(hp)!=int or type(maxhp)!=int or type(level)!=int or not 1<=maxhp<=999 or not 0<=hp<=maxhp or not 1<=level<=100):raise ValueError('Ungültige Teamdaten')
+        m=dict(id=ident,species=species,name=name,location=loc,party=party,hp=hp if party else None,maxhp=maxhp if party else None,level=level if party else None,shiny=m.get('shiny') is True)
+        clean.append(m); previous=obs.get(ident)
+        row=next((x for x in s['pairs'] if x.get('ids',[None,None])[p]==ident),None)
+        if row is None:
+            area=area_name(loc)
+            if area and area_counts.get(area)==1:
+                if m['shiny'] and any(x['area'].casefold()==area.casefold() and x['mons'][p] and x.get('ids',[None,None])[p]!=ident for x in s['pairs']):
+                    # No silent pairing of two independent shiny encounters.
+                    area=None
+            else:area=None
+            if area:
+                existing=next((x for x in s['pairs'] if x['area'].casefold()==area.casefold()),None)
+                if existing is None:
+                    existing=dict(area=area,mons=['',''],ids=[None,None],status='Box',cause='',death_player=None);s['pairs'].append(existing)
+                ids=existing.setdefault('ids',[None,None])
+                # Never override a manual catch, duplicate clause, failed catch or death.
+                if existing['status'] not in ('Tot','Verloren') and not ids[p] and (not existing['mons'][p] or existing['mons'][p].casefold()==name.casefold()):
+                    existing['mons'][p]=name;ids[p]=ident;row=existing
+        if row is not None:
+            row['mons'][p]=name
+            if previous and previous.get('source')==source and previous.get('party') and previous.get('hp',0) not in (None,0) and hp==0 and party and row['status'] not in ('Tot','Verloren'):
+                row.update(status='Tot',cause='K. o. automatisch erkannt',death_player=p,death_time=time.time())
+        obs[ident]={**m,'source':source}
+    # Team means both actual partners are observed in their parties; never revive a dead or failed pair.
+    inventories=[{m['id']:m for m in ((s['live'][i] or {}).get('mons',[]))} if i!=p else {m['id']:m for m in clean} for i in range(2)]
+    for row in s['pairs']:
+        ids=row.get('ids',[None,None])
+        if row['status'] in ('Tot','Verloren') or not all(ids):continue
+        members=[inventories[i].get(ids[i]) for i in range(2)]
+        # A missing Pokémon is not proof of death or a box move.
+        if all(members):row['status']='Team' if all(m['party'] for m in members) else 'Box'
+    badges=snap.get('badges');candies=snap.get('candies'); play=snap.get('playtime')
+    if type(badges)==int and 0<=badges<=8:s['badges'][p]=max(s['badges'][p],badges)
+    s['live'][p]=dict(source=snap['source'],mons=clean,badges=badges if type(badges)==int and 0<=badges<=8 else None,candies=candies if type(candies)==int and 0<=candies<=1998 else None,playtime=play if type(play)==int and 0<=play<=360000000 else None)
+    return s
+
+
+STATE = fresh() # loaded after the engine module and user-data migration are ready
 
 def apply(s, op):
-    s = copy.deepcopy(s)
+    s = migrate(s)
     kind = op['kind']
     p = int(op.get('player', 0))
     assert p in (0, 1)
@@ -89,6 +160,7 @@ def apply(s, op):
             s['pairs'].append(row)
         if row['status'] == 'Tot':
             raise ValueError('Totes Paar bleibt tot.')
+        if row['mons'][p]!=name:row.setdefault('ids',[None,None])[p]=None
         row['mons'][p] = name
         if name == 'FEHLGESCHLAGEN' or 'FEHLGESCHLAGEN' in row['mons']:
             row['status'] = 'Verloren'
@@ -115,8 +187,32 @@ def apply(s, op):
         s['badges'][p] = max(0, min(10, int(op['value'])))
     elif kind == 'name':
         s['players'][p] = op['value'].strip()[:40] or f'Spieler {p+1}'
-    elif kind == 'notes':
-        s['notes'] = op['value'][:20000]
+    elif kind == 'seed':
+        s=record_seed(s,p,op.get('run_token'))
+    elif kind == 'snapshot':
+        if op.get('run_token')!=s['run_token']:raise ValueError('Run hat gewechselt.')
+        s=snapshot(s,p,op['snapshot'])
+    elif kind == 'assign':
+        row=s['pairs'][int(op['index'])]; ident=op['id']; mon=s['observations'][p].get(ident)
+        if not mon or row['status']=='Tot':raise ValueError('Ungültige Zuordnung')
+        for other in s['pairs']:
+            if other is not row and other.get('ids',[None,None])[p]==ident:raise ValueError('Pokémon ist bereits zugeordnet')
+        row.setdefault('ids',[None,None])[p]=ident; row['mons'][p]=mon['name']
+        if row['status']=='Verloren' and 'FEHLGESCHLAGEN' not in row['mons']:row['status']='Box'
+    elif kind == 'correct_death':
+        row=s['pairs'][int(op['index'])]
+        if row.get('status')!='Tot' or row.get('cause')!='K. o. automatisch erkannt' or row.get('death_player')!=p:
+            raise ValueError('Nur eine eigene automatisch erkannte Fehlmeldung kann korrigiert werden.')
+        row.update(status='Box',cause='',death_player=None);row.pop('death_time',None)
+    elif kind == 'correct':
+        row=s['pairs'][int(op['index'])]
+        if row['status']=='Tot':raise ValueError('Todesfälle bleiben endgültig.')
+        name=str(op['name']).strip()[:40]
+        if not name:raise ValueError('Name fehlt')
+        row['mons'][p]=name
+        row.setdefault('ids',[None,None])[p]=None
+        if name=='FEHLGESCHLAGEN' or 'FEHLGESCHLAGEN' in row['mons']:row['status']='Verloren'
+        elif row['status']=='Verloren':row['status']='Box'
     elif kind == 'ready':
         s['ready'][p] = not s['ready'][p]
     elif kind == 'reset':
@@ -158,12 +254,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {'error': 'Lobby-Code falsch'})
         try:
             size = int(self.headers.get('Content-Length', '0'))
-            assert 0 < size < 100000
+            assert 0 < size < 300000
             op = json.loads(self.rfile.read(size))
             assert op.get('kind') != 'reset'
+            if op.get('protocol')!=44:raise ValueError('Beide Manager müssen V4.4 verwenden.')
             op['player'] = 1
             with LOCK:
-                if op['rev'] != STATE['rev']:
+                if op.get('kind')=='seed':
+                    if op.get('run_token')!=STATE['run_token']:return self.reply(409,{'error':'Run hat gewechselt.'})
+                    if STATE['seeded'][1]:return self.reply(200,STATE) # retry after a lost response
+                elif op.get('run_token')!=STATE['run_token'] or op['rev'] != STATE['rev']:
                     return self.reply(409, {'error': 'Stand geändert. Bitte erneut versuchen.'})
                 n = apply(STATE, op)
                 persist(n)

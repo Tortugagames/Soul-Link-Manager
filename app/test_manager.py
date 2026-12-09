@@ -108,7 +108,7 @@ class EngineTests(unittest.TestCase):
 
 class TrackerTests(unittest.TestCase):
     def test_link_archive(self):
-        s=core.fresh(); s=core.apply(s,dict(kind='encounter',player=0,area='Route 2',name='A')); s=core.apply(s,dict(kind='encounter',player=1,area='Route 2',name='B')); s=core.apply(s,dict(kind='status',player=0,index=0,status='Tot',cause='Test')); n=core.apply(s,dict(kind='reset',result='Verloren')); self.assertEqual(n['run'],2);self.assertEqual(n['history'][0]['pairs'][0]['status'],'Tot');self.assertEqual(n['pairs'],[])
+        s=core.fresh(); s=core.apply(s,dict(kind='encounter',player=0,area='Route 2',name='A')); s=core.apply(s,dict(kind='encounter',player=1,area='Route 2',name='B')); s=core.apply(s,dict(kind='status',player=0,index=0,status='Tot',cause='Test')); n=core.apply(s,dict(kind='reset',result='Verloren')); self.assertEqual(n['run'],2);self.assertEqual(n['history'],[]);self.assertEqual(n['pairs'],[])
     def test_lobby(self):
         old=core.STATE
         with tempfile.TemporaryDirectory() as d,patch.object(core,'DATA',pathlib.Path(d)/'tracker.json'):
@@ -116,7 +116,7 @@ class TrackerTests(unittest.TestCase):
             try:
                 url=f'http://127.0.0.1:{srv.server_port}/state'; headers={'Authorization':'test','Content-Type':'application/json'}
                 with urllib.request.urlopen(urllib.request.Request(url,headers=headers)) as r: s=json.load(r)
-                data=json.dumps(dict(kind='progress',value=3,rev=s['rev'])).encode()
+                data=json.dumps(dict(kind='progress',value=3,rev=s['rev'],protocol=44,run_token=s['run_token'])).encode()
                 with urllib.request.urlopen(urllib.request.Request(url,headers=headers,data=data)) as r: self.assertEqual(json.load(r)['badges'],[0,3])
             finally:srv.shutdown();srv.server_close();core.STATE=old
 

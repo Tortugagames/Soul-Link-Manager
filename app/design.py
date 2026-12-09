@@ -14,10 +14,11 @@ def palette(name):
     p['accent_text']='#ffffff'; p['danger']='#a52e48' if name=='Ivory' else '#eb8091'; p['navhover']=p['raised']; p['secondary_plot']='#79849b' if name!='Ivory' else '#667b95'
     return p
 
-NAV=[('overview','Übersicht','dashboard'),('pairs','Soul Links','link'),('stats','Statistiken','chart'),('randomizer','Randomizer','shuffle'),('lobby','Lobby','users'),('grave','Friedhof','skull'),('notes','Notizen & Regeln','book'),('settings','Einstellungen','settings')]
+NAV=[('overview','Übersicht','dashboard'),('pairs','Soul Links','link'),('live','Live-Tracker','activity'),('stats','Statistiken','chart'),('grave','Friedhof','skull'),('randomizer','Randomizer','shuffle'),('lobby','Lobby','users'),('settings','Einstellungen','settings')]
 
 # Each stroke is a list of points in 24 x 24 coordinates.
 ICONS={
+'activity': [[(2,12),(7,12),(10,4),(14,20),(17,12),(22,12)]],
 'dashboard': [[(3,3),(10,3),(10,10),(3,10),(3,3)],[(14,3),(21,3),(21,10),(14,10),(14,3)],[(3,14),(10,14),(10,21),(3,21),(3,14)],[(14,14),(21,14),(21,21),(14,21),(14,14)]],
 'link': [[(10,8),(13,5),(16,4),(20,6),(21,9),(20,12),(16,16)],[(8,8),(4,12),(3,15),(4,18),(8,20),(11,19),(14,16)],[(8,16),(16,8)]],
 'chart': [[(3,3),(3,21),(21,21)],[(6,15),(11,10),(15,13),(21,5)]],

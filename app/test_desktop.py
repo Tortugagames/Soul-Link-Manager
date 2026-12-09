@@ -18,7 +18,7 @@ class DesktopTests(unittest.TestCase):
         for name in design.THEMES:
             p=design.palette(name); self.assertTrue(set(design.KEYS).issubset(p)); self.assertTrue(all(v.startswith('#') and len(v)==7 for v in p.values()))
     def test_archive_dates(self):
-        s=core.fresh(); h=core.archive(s,'Verloren')['history'][0]; self.assertEqual(h['start'],s['start']); self.assertGreaterEqual(h['ended'],h['start'])
+        s=core.fresh(); n=core.archive(s,'Verloren'); self.assertEqual(n['history'],[]); self.assertGreaterEqual(n['start'],s['start']); self.assertEqual(n['run'],s['run']+1)
     def test_launcher_no_overwrite_custom(self):
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d); p=root/'Start_Manager.bat'

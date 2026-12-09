@@ -5,7 +5,7 @@ import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.re
 from pathlib import Path
 from version import VERSION, REPOSITORY, BRANCH
 ROOT=Path(__file__).resolve().parent.parent
-REQUIRED={'manager.py','core.py','engine.py','startsave.py','localdata.py','updater.py','version.py','desktop.py','design.py'}
+REQUIRED={'manager.py','core.py','engine.py','startsave.py','localdata.py','updater.py','version.py','desktop.py','design.py','live.py'}
 MAX_FILE=8*1024*1024
 MAX_TOTAL=30*1024*1024
 
@@ -67,7 +67,7 @@ def ensure_program_only(app):
     for p in app.iterdir():
         if p.is_symlink(): raise ValueError(f'Verknüpfung im Programmordner: {p.name}')
         if p.name=='__pycache__' and p.is_dir(): continue
-        if p.is_file() and (p.name in REQUIRED or p.name in {'test_manager.py','test_updater.py','test_desktop.py','_installed_manifest.json'}): continue
+        if p.is_file() and (p.name in REQUIRED or p.name in {'test_manager.py','test_updater.py','test_desktop.py','test_live.py','_installed_manifest.json'}): continue
         if p.is_file() and (app/'_installed_manifest.json').is_file():
             old=check_manifest(json.loads((app/'_installed_manifest.json').read_text(encoding='utf-8')))
             if p.name in old['files']: continue

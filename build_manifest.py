@@ -3,6 +3,6 @@ from pathlib import Path
 import hashlib, json, runpy
 root=Path(__file__).resolve().parent
 version=runpy.run_path(str(root/'app'/'version.py'))['VERSION']
-files=('manager.py','core.py','engine.py','startsave.py','localdata.py','updater.py','version.py','desktop.py','design.py')
+files=('manager.py','core.py','engine.py','startsave.py','localdata.py','updater.py','version.py','desktop.py','design.py','live.py')
 manifest={'version':version,'files':{n:hashlib.sha256((root/'app'/n).read_bytes()).hexdigest() for n in files}}
 (root/'update.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')

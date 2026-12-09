@@ -1,22 +1,23 @@
-# Soul Link Manager 4.3.0
+# Soul Link Manager 4.4.0 – Entwicklungsstand
 
-Windows-Desktop-Anwendung für Pokémon Y Randomized Soul Link Nuzlockes. Keine Kampfhilfen, Spoiler oder kostenpflichtigen APIs.
+Dieser Entwicklungsbranch ist **nicht** das stabile Update. Der echte Azahar-Livezugriff muss unter Windows geprüft werden. Der stabile V4.3-Branch bleibt unverändert.
 
-## Start
+## Isolierter Test
 
-Python 3.10+ (mit Tkinter), Java, Universal Pokémon Randomizer ZX und Azahar werden vorausgesetzt. ZIP vollständig entpacken und einmal `Start_Manager.bat` öffnen. Die App erstellt automatisch eine Windows-Startmenü-Verknüpfung namens **Soul Link Manager** (Soul-Ball-Icon), die direkt `pythonw.exe` verwendet. Bei einer bestehenden Installation wird der bekannte alte BAT-Starter automatisch ersetzt; benutzerdefinierte Starter bleiben unverändert. Unter Einstellungen kann die Verknüpfung repariert werden. Windows benötigt eventuell einen Moment, bis sie in der Suche erscheint.
+Das separat gepackte Testarchiv enthält `DEV_PREVIEW`, startet mit `Start_Testversion.bat`, nutzt `%LOCALAPPDATA%\SoulLinkManager-Dev44` und kopiert beim ersten Start nur die lokale Konfiguration aus dem stabilen Profil. Die eigentliche ROM, Spielstände, Startvorlage, Tracker, Windows-Verknüpfung und Cheats der stabilen Installation werden nicht verändert. ROM-Generierung, Lobby, Updater und Startmenü-Reparatur sind in diesem Testmodus gesperrt. Die normale V4.3 bleibt installierbar und kann parallel laufen. Nach dem Test kann der separate Ordner gelöscht werden.
 
-## Änderungen in 4.3.0
+1. Test-ZIP in einen **neuen Ordner** entpacken und `Start_Testversion.bat` starten.
+2. Pokémon Y wie gewohnt in Azahar starten. Im Live-Tracker wird bei unterstützter RPC-Schnittstelle das Team erkannt. Einmalig unter Azahar-Konfiguration → Debug → RPC Server aktivieren und Azahar neu starten. UDP-Port 45987 niemals für andere Geräte freigeben; der Azahar-RPC-Server bindet an alle IPv4-Schnittstellen und unterstützt auch Schreiboperationen, die unser Manager nicht nutzt. Windows-Firewall für eingehende RPC-Verbindungen aus dem Netzwerk nicht öffnen.
+3. Normal im Spiel speichern. Prüfen, ob die Boxen, Orden und die gespeicherte Spielzeit erscheinen. Bei fehlender Verbindung den genauen Status aus dem Live-Tracker und die Azahar-Version melden.
 
-- Crimson, Amethyst, Midnight, Forest, Ivory und Monochrome; einklappbare Navigation, abgerundete Panels, animierte Hover-Effekte, responsives Layout.
-- Übersicht mit manuell gepflegtem Fortschritt, Regel-Level-Cap und Startaktionen. Statistikfilter nach Spieler, Zeitraum und Run, Diagramme und eigener Friedhof. Ältere Runs ohne gespeicherte Zeitstempel erscheinen unter dem Zeitraum „Alle“.
-- Moderne App-Dialoge, automatische lokale Design- und Fenstereinstellungen, Speichern gültiger Randomizer-Einstellungen nach Bestätigung der Original-ROM, Logdateien.
-- Konsolenloser Windows-Start, Schutz vor doppelten Instanzen, integrierter Ein-Klick-Updater ohne Changelog.
+## Implementierter Entwicklungsstand
 
-## Daten
+- Nur aktuelle Run-Daten und Versuchszähler; alte Archive werden beim regulären Upgrade aus dem aktiven Tracker entfernt (keine Änderung an externen Exporten oder alten Kopien). Notizen/Regeln entfallen.
+- Erfolgreiche Seed-Generierung startet den nächsten Run; der Host koordiniert ihn. Der Partner bestätigt seinen eigenen Seed mit demselben Run-Token. Wiederholte Bestätigungen sind idempotent. Veraltete Nachrichten werden zurückgewiesen.
+- Live-Tracker automatisch aktiv: Pokémon-Y-Prozessidentifikation per RPC v2, erlaubte Bereiche für eigenes Team, validierte PK6-Prüfsummen, 24 Shuffle-Ordnungen, Änderungen der Identität/Entwicklung, Status und K.-o.-Übergänge. Gespeicherte Daten als begrenzter Fallback; Boxen, Orden, Superbonbons und Spielzeit nach Ingame-Speicherung. Unbekannte, doppelte und nicht eindeutige Fangorte manuell korrigierbar.
+- Kein Gegnerlesen, keine RAM-Schreibbefehle, keine Spielsteuerung, keine Spoiler. Die RPC-Implementierung nutzt ausschließlich Loopback und liest keine Gegnerstrukturen. Die Spielstandmethode erkennt nicht jedes K. o.; Kampf-KP können verzögert sein, und kurzzeitige K. o. können verpasst werden. Keine automatische Erkennung gescheiterter Fänge, versteckter Daten oder aktueller Spielerposition.
+- Pfade unter Einstellungen; Design/Pfade/Windows getrennt; Friedhof und Statistiken nur für aktuellen Run. Sprites nur erkannter Pokémon über PokeAPI-Sprite-Repository, optionaler Download bei Anzeige, keine API-Kosten.
 
-Persönliche Daten liegen unter `%LOCALAPPDATA%\SoulLinkManager`. Updates ersetzen ausschließlich Programmcode. Die Randomizer-/Schnellstart-Engine bleibt gegenüber 4.2.1 unverändert. Bei einem neuen Seed wird `RandomizedSeed.cxi` ersetzt und der Pokémon-Y-Spielstandordner `00055e00` nach erfolgreicher ROM-Generierung gelöscht; die Startvorlage samt Metadaten wird optional eingesetzt, Superbonbons optional 2 × 999. Cheats werden nicht verändert. Alte Save States nicht laden.
+Technische Referenzen: Azahar `src/core/rpc/packet.h`, `rpc_server.cpp`, `udp_server.cpp`; PKHeX `PK6`, `PokeCrypto`, `SaveBlockAccessor6XY`, Gen-6-Ortstabelle; Citra-Tracker-v2 `getaddresses`, `read_party` (nur Team-Layout).
 
-## Tests
-
-`python -m unittest discover -s app` prüft die Logik. Die Oberfläche wurde in einer grafischen Testumgebung geprüft. Native Windows-Startmenü-Verknüpfung, Taskleisten-Icon und Neustart nach echtem GitHub-Update benötigen einen Windows-Praxistest. Keine Spielstände, ROMs oder Configs werden verteilt.
+Tests: `python -m unittest discover -s app`; synthetische PK6-Daten, Testspielstände, lokale HTTP-Lobby. Kein Test mit einer echten ROM oder Azahar unter Windows.

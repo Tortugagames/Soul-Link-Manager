@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 import pathlib, json, time, threading, copy, queue, socket, secrets, urllib.request, urllib.error, os, sys
-import core, engine, startsave, localdata, updater, desktop, design
+import core, engine, startsave, localdata, updater, desktop, design, live
 import logging, datetime, re, base64, struct
 import tkinter.font as tkfont
 from version import VERSION
@@ -134,18 +134,20 @@ DIALOG=Dialogs()
 
 class App:
     def __init__(self,root):
-        self.root=root; self.s=copy.deepcopy(core.STATE); self.player=0; self.remote=None; self.server=None; self.busy=False; self.net_busy=False; self.q=queue.Queue(); self.page=None; self.buttons={}; self.last_notes=self.s['notes']; self.notes_job=None; self.notes_dirty=False; self.note_pending=False; self.config_error=''; self.discovery={}; self.setup_dirty=False; self.config_confirmed=False; self.update_busy=False; self.update_check_busy=False
+        self.root=root; self.s=copy.deepcopy(core.STATE); self.player=0; self.remote=None; self.server=None; self.busy=False; self.net_busy=False; self.q=queue.Queue(); self.page=None; self.buttons={}; self.config_error=''; self.discovery={}; self.setup_dirty=False; self.config_confirmed=False; self.update_busy=False; self.update_check_busy=False
         try: self.cfg=engine.read_config(); self.config_confirmed=bool(self.cfg.get('confirmed_original',False))
         except Exception as e: self.cfg={}; self.config_error=str(e)
-        self.appearance=desktop.prefs(); self.collapsed=bool(self.appearance.get('collapsed',False)); self.geometry_job=None; self.stats_player='Beide'; self.stats_period='Alle'; self.stats_run='Alle'; self.normal_geometry=None
+        self.appearance=desktop.prefs(); self.collapsed=bool(self.appearance.get('collapsed',False)); self.geometry_job=None; self.stats_player='Beide'; self.settings_tab='appearance'; self.reader=live.Reader(); self.pending_seed=None; self.seed_receipt=localdata.DATA_DIR/'pending_seed.json'; self.live_status='Warte auf Pokémon Y'; self.live_busy=False; self.live_signature=None; self.live_sample=None; self.sprite_images={}; self.sprite_pending={}; self.normal_geometry=None
         root.title(desktop.TITLE); root.geometry('1220x820'); root.minsize(850,650); root.configure(bg=C['bg']); root.protocol('WM_DELETE_WINDOW',self.close); desktop.set_icon(root)
         self.restore_geometry(); root.bind('<Configure>',self.queue_geometry,add='+')
         self.apply_styles()
         self.shell(); self.show('overview'); self.root.after(70,self.drain); self.root.after(1400,self.poll); self.root.after(1000,self.tick)
         if self.config_error: self.root.after(100,lambda:DIALOG.showerror('Konfiguration',self.config_error,parent=root))
         if not self.config_confirmed: self.root.after(350,self.autodetect)
-        self.root.after(800,self.check_update)
-        self.root.after(1000,self.setup_shortcut)
+        if not localdata.PREVIEW:
+            self.root.after(800,self.check_update);self.root.after(1000,self.setup_shortcut)
+        else:self.update_ui('Isolierter V4.4-Test','Testversion',False)
+        self.root.after(1200,self.live_tick)
     def apply_styles(self):
         style=ttk.Style(self.root); style.theme_use('clam'); style.configure('Treeview',background=C['card'],fieldbackground=C['card'],foreground=C['text'],rowheight=34,borderwidth=0,font=F()); style.configure('Treeview.Heading',background=C['raised'],foreground=C['text'],relief='flat',font=F(10,'bold')); style.map('Treeview',background=[('selected',C['soft'])],foreground=[('selected',C['text'])]); style.configure('TCombobox',fieldbackground=C['raised'],background=C['raised'],foreground=C['text'],arrowcolor=C['text'],padding=6); style.map('TCombobox',fieldbackground=[('readonly',C['raised'])],foreground=[('readonly',C['text'])]); style.configure('Vertical.TScrollbar',background=C['raised'],troughcolor=C['bg'],bordercolor=C['bg'],arrowcolor=C['muted']); style.configure('Horizontal.TScrollbar',background=C['raised'],troughcolor=C['bg']); style.configure('TProgressbar',background=C['red'],troughcolor=C['raised'],bordercolor=C['card'],lightcolor=C['red'],darkcolor=C['red'])
 
@@ -159,7 +161,7 @@ class App:
         self.nav_frame=tk.Frame(side,bg=C['side']); self.nav_frame.pack(fill='x')
         for k,t,ic in design.NAV:
             b=Button(self.nav_frame,t,lambda k=k:self.show(k),nav=True,icon=ic); b.pack(fill='x',padx=10,pady=1); self.buttons[k]=b
-        bottom=tk.Frame(side,bg=C['side']); bottom.pack(side='bottom',fill='x',padx=12,pady=10); self.bottom=bottom; self.connection=label(bottom,'Lokal',10,muted=True); self.connection.pack(fill='x',pady=(0,8)); self.reset_button=Button(bottom,'Run abschließen',self.reset,icon='check'); self.reset_button.pack(fill='x'); self.update_status=label(bottom,'Version '+VERSION,9,muted=True,wraplength=202); self.update_status.pack(fill='x',pady=(10,5)); self.update_button=Button(bottom,'Update suchen',self.install_update,icon='refresh'); self.update_button.pack(fill='x'); self.no_spoilers=label(bottom,'Nur Organisation · keine Spoiler',9,muted=True,wraplength=202); self.no_spoilers.pack(fill='x',pady=(8,0))
+        bottom=tk.Frame(side,bg=C['side']); bottom.pack(side='bottom',fill='x',padx=12,pady=10); self.bottom=bottom; self.connection=label(bottom,'Lokal',10,muted=True); self.connection.pack(fill='x',pady=(0,8)); self.reset_button=Button(bottom,'Neuen Run starten',lambda:self.show('randomizer'),icon='shuffle'); self.reset_button.pack(fill='x'); self.update_status=label(bottom,'Version '+VERSION,9,muted=True,wraplength=202); self.update_status.pack(fill='x',pady=(10,5)); self.update_button=Button(bottom,'Update suchen',self.install_update,icon='refresh'); self.update_button.pack(fill='x'); self.no_spoilers=label(bottom,'Nur Organisation · keine Spoiler',9,muted=True,wraplength=202); self.no_spoilers.pack(fill='x',pady=(8,0))
         self.nav_frame.pack_configure(after=bottom); self.set_sidebar(self.collapsed,save=False)
         main=tk.Frame(self.root,bg=C['bg']); main.pack(side='left',fill='both',expand=True)
         head=tk.Frame(main,bg=C['bg']); head.pack(fill='x',padx=28,pady=(20,15)); self.title=label(head,'',23,bold=True); self.title.pack(side='left'); self.head_status=label(head,'',10,muted=True); self.head_status.pack(side='right')
@@ -190,19 +192,16 @@ class App:
     def announce(self,text): self.toast.config(text=str(text))
     def show(self,page):
         if self.update_busy: return
-        if self.page=='notes' and self.note_pending:
-            self.announce('Notizen werden synchronisiert.'); return
-        if self.page=='notes' and self.notes_dirty:
-            self.save_notes()
-            if self.notes_dirty or self.net_busy: return
-        if self.page=='randomizer' and hasattr(self,'vars'):
+        if self.busy and page!=self.page and page in ('randomizer','settings'):return
+        if self.page in ('randomizer','settings'):
             self.capture_draft()
             if self.setup_dirty and self.config_confirmed and not self.busy:self.save_setup(quiet=True)
             if getattr(self,'field_job',None):self.root.after_cancel(self.field_job); self.field_job=None
+        self.vars={}; self.setup_status=None
         self.page=page
         for k,b in self.buttons.items(): b.active=k==page; b.draw()
         for w in self.content.winfo_children(): w.destroy()
-        self.title.config(text={'overview':'Übersicht','pairs':'Soul Links','stats':'Statistiken','randomizer':'Randomizer','lobby':'Lobby','notes':'Notizen & Regeln','grave':'Friedhof','settings':'Einstellungen'}[page]); getattr(self,'build_'+page)(); self.canvas.yview_moveto(0); self.refresh_header()
+        self.title.config(text={'overview':'Übersicht','pairs':'Soul Links','stats':'Statistiken','randomizer':'Randomizer','lobby':'Lobby','live':'Live-Tracker','grave':'Friedhof','settings':'Einstellungen'}[page]); getattr(self,'build_'+page)(); self.canvas.yview_moveto(0); self.refresh_header()
     def refresh_header(self):
         self.head_status.config(text=f'Run {self.s["run"]}  ·  {self.s["players"][self.player]}'); self.player_picker.configure(values=self.s['players'],state='disabled' if self.server or self.remote else 'readonly'); self.player_picker.current(self.player)
         self.connection.config(text='Lobby verbunden' if self.remote else 'Lobby aktiv · Host' if self.server else 'Lokale Sitzung')
@@ -236,11 +235,11 @@ class App:
         s=self.s; team=sum(x['status']=='Team' for x in s['pairs']); deaths=sum(x['status']=='Tot' for x in s['pairs']); limit=6 if min(s['badges'])>=8 else 4
         label(self.content,'DEINE CHALLENGE',9,muted=True,bold=True).pack(fill='x',pady=(0,4)); label(self.content,f'Run #{s["run"]:02d}',26,bold=True).pack(fill='x',pady=(0,14))
         self.metrics([('Orden',f'{min(8,min(s["badges"]))} / 8','Gemeinsam',None),('Level-Cap',str(core.CAPS[min(9,min(s["badges"]))]) if min(s['badges'])<10 else '–','Vereinbarte Regel',None),('Teampaare',f'{team} / {limit}','Dokumentiert',None),('Verlorene Paare',str(deaths),'Aktueller Run',C['danger'])])
-        b=self.section('Euer Fortschritt','Nur manuell dokumentierter Fortschritt – keine Gegner- oder Kampfdaten.')
+        b=self.section('Euer Fortschritt','Automatisch erkannt · bei Bedarf manuell ergänzen.')
         for i in range(2):
             f=tk.Frame(b,bg=C['card']); f.pack(fill='x',pady=(5,8)); label(f,s['players'][i],12,bold=True).pack(side='left'); label(f,f'{s["badges"][i]} / 10 Meilensteine  ·  '+('Bereit' if s['ready'][i] else 'Nicht bereit'),10,muted=True).pack(side='right'); bar=tk.Canvas(b,bg=C['card'],height=12,highlightthickness=0); bar.pack(fill='x',pady=(0,8)); bar.bind('<Configure>',lambda e,n=s['badges'][i]:self.progress_segments(e.widget,n))
         self.actionrow(b,[('Fortschritt eintragen',self.progress,False),('Bereit umschalten',lambda:self.act('ready'),False)])
-        b=self.section('Schnellstart','Randomizer und Tracker bleiben bewusst getrennt, damit ein lokaler ROM-Reset nicht die gemeinsamen Daten löscht.')
+        b=self.section('Schnellstart','Ein neuer Seed startet den nächsten Run; die alte Challenge wird nicht archiviert.')
         self.actionrow(b,[('Pokémon starten',self.quick_launch,True),('Neuen Seed erstellen',lambda:self.show('randomizer'),False),('Encounter eintragen',self.encounter,False)])
         self.elapsed=label(b,'',10,muted=True); self.elapsed.pack(fill='x',pady=(14,0)); self.tick_label()
     def progress_segments(self,canvas,value):
@@ -254,66 +253,85 @@ class App:
         b=self.section('Soul Link Paare','Gebiet identisch benennen. Shiny als eigenes Gebiet mit Zusatz „Shiny“ erfassen.')
         self.pair_tree=self.tree(b,[('area','Gebiet',155),('a',self.s['players'][0],145),('b',self.s['players'][1],145),('status','Status',100),('cause','Todesursache',200)],12)
         for i,x in enumerate(self.s['pairs']): self.pair_tree.insert('','end',iid=str(i),values=(x['area'],*x['mons'],x['status'],x['cause']),tags=(x['status'],))
-        self.actionrow(b,[('Encounter eintragen',self.encounter,True),('Ins Team',lambda:self.status('Team'),False),('In die Box',lambda:self.status('Box'),False),('Paar gestorben',lambda:self.status('Tot'),False)])
+        self.actionrow(b,[('Encounter eintragen',self.encounter,True),('Ins Team',lambda:self.status('Team'),False),('In die Box',lambda:self.status('Box'),False),('Paar gestorben',lambda:self.status('Tot'),False),('Eintrag korrigieren',self.correct_pair,False),('Pokémon zuordnen',self.assign_pair,False)])
     def build_stats(self):
-        allhist=self.s['history']; allruns=allhist+[self.s]; b=self.section('Challenge-Statistiken','Filter für dokumentierte Daten. Keine spielerischen Analysen.')
-        filters=tk.Frame(b,bg=C['card']); filters.pack(fill='x'); selectors=[('Spieler','stats_player',['Beide','Spieler 1','Spieler 2']),('Zeitraum','stats_period',['Alle','7 Tage','30 Tage','90 Tage']),('Run','stats_run',['Alle']+[str(h['run']) for h in allruns])]
-        for col,(caption,attr,options) in enumerate(selectors):
-            if getattr(self,attr) not in options:setattr(self,attr,'Alle' if attr!='stats_player' else 'Beide')
-            f=tk.Frame(filters,bg=C['card']); f.grid(row=0,column=col,sticky='ew',padx=5); filters.columnconfigure(col,weight=1); label(f,caption,9,muted=True).pack(fill='x'); var=tk.StringVar(value=getattr(self,attr)); cb=ttk.Combobox(f,textvariable=var,values=options,state='readonly',width=12); cb.pack(fill='x',pady=(4,0)); cb.bind('<<ComboboxSelected>>',lambda e,a=attr,v=var:self.filter_stats(a,v.get()))
-        player=None if self.stats_player=='Beide' else int(self.stats_player[-1])-1
-        def in_filter(h):
-            if self.stats_run!='Alle' and str(h['run'])!=self.stats_run:return False
-            if self.stats_period=='Alle':return True
-            ts=h.get('ended',h.get('start'))
-            return isinstance(ts,(float,int)) and ts>=time.time()-int(self.stats_period.split()[0])*86400
-        hist=[h for h in allhist if in_filter(h)]; runs=[h for h in allruns if in_filter(h)]; dead=[x for h in runs for x in h['pairs'] if x['status']=='Tot']; selected=[x for x in dead if player is None or x.get('death_player')==player]; total=sum(h['duration'] for h in hist); wins=sum(h['result'].casefold()=='gewonnen' for h in hist)
-        if self.stats_period!='Alle' and any('start' not in h and 'ended' not in h for h in allhist):label(b,'Ältere Runs ohne Datum sind nur unter „Alle“ sichtbar.',9,muted=True,wraplength=550).pack(fill='x',pady=(10,0))
-        self.metrics([('Archivierte Runs',str(len(hist)),f'{wins} gewonnen',None),('Tote Paare' if player is None else 'Verursachte Tode',str(len(selected)),'Ausgewählte Runs',C['danger']),('Archivierte Dauer',duration(total),'Kalenderzeit, nicht aktive Spielzeit',None)])
-        b=self.section('Fortschrittsentwicklung','Gemeinsames Minimum oder Fortschritt des ausgewählten Spielers.')
-        chart=tk.Canvas(b,bg=C['card'],height=220,highlightthickness=0); chart.pack(fill='x'); data=runs[-24:]
-        def progress(r):return min(r['badges']) if player is None else r['badges'][player]
+        s=self.s; dead=[x for x in s['pairs'] if x['status']=='Tot']; counts=[sum(x.get('death_player')==i for x in dead) for i in range(2)]
+        self.metrics([('Versuche',str(s['run']),'Insgesamt',None),('Fangpaare',str(sum(all(x['mons']) and x['status']!='Verloren' for x in s['pairs'])),'Aktueller Run',None),('Verlorene Paare',str(len(dead)),'Aktueller Run',C['danger'])])
+        b=self.section('Aktueller Run','Vergangene Runs werden nicht gespeichert.')
+        for i in range(2):
+            info=s['live'][i] or {}; played=info.get('playtime'); row=tk.Frame(b,bg=C['card']);row.pack(fill='x',pady=8)
+            label(row,s['players'][i],12,bold=True).pack(side='left'); label(row,f'{counts[i]} Tode · '+(duration(played)+' Spielzeit (gespeichert)' if played is not None else 'Keine Spielzeit verfügbar'),10,muted=True).pack(side='right')
+            bar=tk.Canvas(b,bg=C['card'],height=12,highlightthickness=0);bar.pack(fill='x');bar.bind('<Configure>',lambda e,n=s['badges'][i]:self.progress_segments(e.widget,n))
+        b=self.section('Todesfälle pro Spieler')
+        chart=tk.Canvas(b,bg=C['card'],height=100,highlightthickness=0);chart.pack(fill='x')
         def draw(e=None):
-            chart.delete('all'); w=chart.winfo_width(); h=chart.winfo_height(); left=31; base=h-30; span=max(10,w-left-14); top=20
-            for n in (0,2,4,6,8,10):
-                y=base-(base-top)*n/10; chart.create_line(left,y,w-10,y,fill=C['edge']); chart.create_text(12,y,text=str(n),fill=C['muted'],font=F(8))
-            if not data:chart.create_text(w/2,h/2,text='Keine Runs im gewählten Filter',fill=C['muted'],font=F());return
-            step=span/max(1,len(data)); points=[]
-            for i,r in enumerate(data):
-                x=left+step*(i+.5); y=base-(base-top)*progress(r)/10; points.extend((x,y))
-                if len(data)<=12 or i%2==0:chart.create_text(x,base+15,text=f'#{r["run"]}',fill=C['muted'],font=F(8))
-            if len(points)>2:chart.create_line(*points,fill=C['red'],width=3,joinstyle='round')
-            for x,y in zip(points[::2],points[1::2]):chart.create_oval(x-4,y-4,x+4,y+4,fill=C['red'],outline=C['card'],width=1)
+            chart.delete('all');w=chart.winfo_width();maxn=max(1,*counts)
+            for i,n in enumerate(counts):
+                y=15+i*44;chart.create_text(4,y,text=s['players'][i]+f'  ·  {n}',anchor='w',fill=C['text'],font=F(10));rounded(chart,4,y+12,w-4,y+24,6,fill=C['edge'],outline='');
+                if n:rounded(chart,4,y+12,4+(w-8)*n/maxn,y+24,6,fill=C['red'] if i==0 else C['secondary_plot'],outline='')
         chart.bind('<Configure>',draw)
-        b=self.section('Verursachte Todesfälle'); counts=[sum(x.get('death_player')==i for x in dead) for i in range(2)]
-        row=tk.Frame(b,bg=C['card']);row.pack(fill='x');label(row,f'{self.s["players"][0]} · {counts[0]}',11,bold=True).pack(side='left');label(row,f'{self.s["players"][1]} · {counts[1]}',11,bold=True).pack(side='right')
-        split=tk.Canvas(b,bg=C['card'],height=22,highlightthickness=0);split.pack(fill='x',pady=(7,8))
-        def split_draw(e=None):
-            split.delete('all');w=split.winfo_width();rounded(split,1,3,w-1,19,8,fill=C['edge'],outline=''); n=sum(counts)
-            if n:
-                x=1+(w-2)*counts[0]/n
-                if counts[0]:rounded(split,1,3,x,19,8,fill=C['red'],outline='')
-                if counts[1]:rounded(split,x+1 if counts[0] else 1,3,w-1,19,8,fill=C['secondary_plot'],outline='')
-        split.bind('<Configure>',split_draw)
-        b=self.section('Weitere Kennzahlen')
-        for text in [f'Bester Fortschritt: {max([progress(r) for r in runs] or [0])}/10',f'Längster archivierter Run: {duration(max([h["duration"] for h in hist] or [0]))}',f'Erfolgreiche Fangpaare: {sum(all(x["mons"]) and "FEHLGESCHLAGEN" not in x["mons"] for r in runs for x in r["pairs"])}']:label(b,text,10).pack(fill='x',pady=3)
-        b=self.section('Run-Archiv'); self.hist_tree=self.tree(b,[('run','Run',65),('progress','Fortschritt',120),('dead','Tote Paare',100),('time','Dauer',130),('result','Ergebnis',150)],6)
-        for i,h in enumerate(allhist):
-            if in_filter(h):self.hist_tree.insert('','end',iid=str(i),values=(h['run'],' / '.join(map(str,h['badges'])),sum(x['status']=='Tot' for x in h['pairs']),duration(h['duration']),h['result']))
-        self.actionrow(b,[('Details / Friedhof',self.details,False),('Export JSON (alle Runs)',self.export,False)])
-    def filter_stats(self,attr,val):
-        setattr(self,attr,val); self.show('stats')
+
+    def build_live(self):
+        b=self.section('Spielverbindung','Automatisch · ausschließlich eigene Pokémon und sichtbare Spieldaten.')
+        self.live_label=label(b,self.live_status,11,bold=True);self.live_label.pack(fill='x')
+        label(b,'Für Live-KP einmalig Azahar → Konfiguration → Debug → RPC Server aktivieren und Azahar neu starten. UDP 45987 nicht für andere Geräte freigeben. Ohne RPC werden normale Spielstände gelesen.',9,muted=True,wraplength=690).pack(fill='x',pady=(6,0))
+        self.live_cards=[]
+        for i in range(2):
+            info=self.s['live'][i] or {}; mons=info.get('mons',[]); team=[m for m in mons if m['party']]; boxes=[m for m in mons if not m['party']]
+            b=self.section(self.s['players'][i],('Zuletzt erkanntes Live-Team' if info.get('source')=='live' else 'Letzter gespeicherter Stand')+f' · {len(team)} im Team · {len(boxes)} in der Box (gespeichert)')
+            for m in team:
+                row=tk.Frame(b,bg=C['card']);row.pack(fill='x',pady=4); sprite=label(row,'◉',16,muted=True);sprite.pack(side='left',padx=(0,12)); self.load_sprite(m['species'],sprite)
+                content=tk.Frame(row,bg=C['card']);content.pack(side='left',fill='x',expand=True)
+                label(content,m['name']+f'  ·  Lv. {m["level"]}',11,bold=True).pack(fill='x'); hp=m['hp'];maximum=m['maxhp'];label(content,f'{hp} / {maximum} KP'+('  ·  K. o.' if hp==0 else ''),9,muted=True).pack(fill='x')
+                bar=ttk.Progressbar(content,maximum=maximum,value=hp);bar.pack(fill='x',pady=(4,0))
+            if not team:label(b,'Noch kein Team erkannt.',10,muted=True).pack(fill='x')
+            if boxes:
+                tree=self.tree(b,[('name','Pokémon',160),('area','Fangort',200)],min(5,len(boxes)))
+                for m in boxes:tree.insert('','end',values=(m['name'],live.area_name(m['location']) or 'Unbekannt'))
+            if info.get('candies') is not None:label(b,f'{info["candies"]} Superbonbons · zuletzt gespeichert',9,muted=True).pack(fill='x',pady=(8,0))
+        self.actionrow(b,[('Soul Links öffnen',lambda:self.show('pairs'),False)])
+
+    def load_sprite(self,species,widget):
+        if species in self.sprite_images:
+            widget.config(image=self.sprite_images[species],text='');return
+        if species in self.sprite_pending:self.sprite_pending[species].append(widget);return
+        self.sprite_pending[species]=[widget]
+        def done(data):
+            widgets=self.sprite_pending.pop(species,[])
+            try:
+                image=tk.PhotoImage(data=base64.b64encode(data));self.sprite_images[species]=image
+                for target in widgets:
+                    if target.winfo_exists():target.config(image=image,text='')
+            except tk.TclError:pass
+        self.worker(lambda:live.sprite(species),done,lambda e:self.sprite_pending.pop(species,None))
+
+    def live_tick(self):
+        self.root.after(1800,self.live_tick)
+        if self.busy or self.live_busy or self.net_busy or self.pending_seed or (not self.remote and self.player!=0) or not self.config_confirmed or not self.s['seeded'][self.player]:return
+        self.live_busy=True; token=self.s['run_token']; player=self.player; cfg=dict(self.cfg); reader=self.reader
+        def fail(e):
+            self.live_busy=False; self.live_sample=None;self.live_status='Warte auf gültigen Spielstand / RPC';self.update_live_label()
+        def done(snap):
+            self.live_busy=False
+            if self.busy or self.net_busy or reader is not self.reader or token!=self.s['run_token'] or player!=self.player:return
+            self.live_status={'live':'Azahar verbunden · Live-Team','save':'Spielstand verbunden · nach Speichern aktualisiert','waiting':snap.get('detail','Warte auf Pokémon Y / RPC')}[snap['source']];self.update_live_label()
+            if snap['source']=='waiting':self.live_sample=None;return
+            signature=json.dumps(snap,sort_keys=True,ensure_ascii=False)
+            # Two matching reads before making irreversible changes; no resubmission of unchanged data.
+            if self.live_sample!=(token,player,signature):self.live_sample=(token,player,signature);return
+            if self.s['live'][player]==snap or self.live_signature==(token,player,signature):return
+            if self.act('snapshot',snapshot=snap,run_token=token):self.live_signature=(token,player,signature)
+        self.worker(lambda:reader.read(cfg),done,fail)
+
+    def update_live_label(self):
+        if self.page=='live' and hasattr(self,'live_label') and self.live_label.winfo_exists():self.live_label.config(text=self.live_status)
+
     def build_lobby(self):
         b=self.section('Gemeinsame Lobby','Verwendet dasselbe LAN oder ein privates VPN (z. B. Tailscale). Keine öffentliche Portfreigabe.')
         self.lobby_label=label(b,getattr(self,'lobby_text','Keine Verbindung eingerichtet.'),10,wraplength=650); self.lobby_label.pack(fill='x',pady=8)
         self.actionrow(b,[('Lobby hosten',self.host,True),('Lobby beitreten',self.join,False),('Trennen',self.disconnect,False)])
+        for i in range(2):label(b,self.s['players'][i]+' · '+('Seed bereit' if self.s['seeded'][i] else 'Seed ausstehend'),10,muted=True).pack(fill='x',pady=2)
         self.actionrow(b,[('Spielername ändern',self.name,False),('Lobby-Code kopieren',self.copy_code,False)])
-    def build_notes(self):
-        b=self.section('Gemeinsame Notizen','Änderungen werden automatisch gespeichert. Bei gleichzeitigem Bearbeiten wird ein Konflikt gemeldet.')
-        self.notes=tk.Text(b,height=9,bg=C['raised'],fg=C['text'],insertbackground=C['text'],wrap='word',relief='flat',font=F(),padx=12,pady=12); self.notes.pack(fill='x'); self.notes.insert('1.0',self.s['notes']); self.last_notes=self.s['notes']; self.notes_dirty=False; self.notes.edit_modified(False); self.notes.bind('<<Modified>>',self.notes_changed); self.actionrow(b,[('Jetzt speichern',self.save_notes,False)])
-        b=self.section('Challenge-Regeln'); rules=['K. o. bedeutet dauerhaft tot. Beide Pokémon eines Soul Links sind verloren.','Nur erster Encounter pro Gebiet; Fehlfang = Chance verloren.','Duplicate- und Shiny-Klausel.','Ein Heilitem pro Kampf.','Maximal vier Pokémon; Top 4: sechs.','Level-Caps gemäß vereinbartem Regelblatt.']
-        for r in rules: label(b,'•  '+r,10,wraplength=660).pack(fill='x',pady=4)
-        for i,cap in enumerate(core.CAPS): label(b,('Arena '+str(i+1) if i<8 else ['Top 4','Champion'][i-8])+f'  ·  Lv. {cap}',10,muted=True).pack(fill='x',pady=2)
     def build_randomizer(self):
         b=self.section('Neuen Seed generieren')
         self.job_status=label(b,getattr(self,'job_text','Bereit.'),10,muted=True,wraplength=650); self.job_status.pack(fill='x',pady=(3,6)); self.job_bar=ttk.Progressbar(b,maximum=100,value=getattr(self,'job_pct',0)); self.job_bar.pack(fill='x'); self.gen_button=Button(b,'Neuen Seed erstellen & Spielstand löschen',self.generate,accent=True); self.gen_button.pack(fill='x',pady=(12,5)); self.gen_button.set_enabled(not self.busy); self.actionrow(b,[('Pokémon Y starten',self.launch,False)])
@@ -332,7 +350,14 @@ class App:
         Button(actions,'Andere main-Datei wählen',lambda:self.import_template(True)).pack(side='left',padx=(0,8),pady=2)
         self.template_reset=Button(actions,'Vorlage zurücksetzen',self.remove_template); self.template_reset.pack(side='left',pady=2)
         self.refresh_template_controls()
-        b=self.section('Einrichtung','V3/V4/V2-Pfade können übernommen werden. Auto-Erkennung schlägt nur eindeutige Treffer vor; nicht erkennbare Pfade einfach einfügen.')
+        self.auto_launch=tk.BooleanVar(value=self.cfg.get('auto_launch',True));tk.Checkbutton(b,text='Azahar nach erfolgreicher Generierung automatisch starten',variable=self.auto_launch,bg=C['card'],fg=C['text'],activebackground=C['card'],activeforeground=C['text'],selectcolor=C['raised'],font=F(),command=self.mark_draft).pack(anchor='w',pady=(8,0))
+        self.actionrow(b,[('Pfade bearbeiten',self.open_paths,False)])
+
+    def open_paths(self):
+        self.switch_settings('paths')
+
+    def build_paths(self):
+        b=self.section('Pfade','V3/V4/V2-Pfade können übernommen werden. Auto-Erkennung schlägt nur eindeutige Treffer vor; nicht erkennbare Pfade einfach einfügen.')
         self.vars={}; self.field_labels={}; self.setup_status=None; fields=[('jar','Randomizer ZX','PokeRandoZX.jar'),('rom','Originales Pokémon Y','Unrandomisierte, entschlüsselte .3ds / .cci / .cxi'),('settings','Einstellungen','Gespeicherte .rnqs aus dem Randomizer'),('output','ROM-Ausgabeordner','RandomizedSeed.cxi wird hier erstellt'),('saveParent','Azahar-Spielstandpfad','Explorer-Pfad aus „Spielstand-Speicherort öffnen“ einfügen'),('java','Java','java.exe'),('azahar','Azahar','azahar.exe')]
         self.actionrow(b,[('Automatisch suchen',self.autodetect,True),('Alte Einrichtung importieren',self.import_config,False)])
         self.detect_info=label(b,getattr(self,'detect_text',''),9,muted=True,wraplength=650); self.detect_info.pack(fill='x',pady=(8,2))
@@ -340,7 +365,6 @@ class App:
             row=tk.Frame(b,bg=C['card']); row.pack(fill='x',pady=(9,1)); label(row,t,10,bold=True).pack(side='left'); l=label(row,'',9,muted=True); l.pack(side='right'); self.field_labels[k]=l
             label(b,sub,9,muted=True).pack(fill='x'); line=tk.Frame(b,bg=C['card']); line.pack(fill='x',pady=(3,0)); v=tk.StringVar(value=self.cfg.get(k,'')); self.vars[k]=v; entry(line,v).pack(side='left',fill='x',expand=True,padx=(0,8)); Button(line,'Auswählen',lambda k=k:self.browse(k)).pack(side='right'); v.trace_add('write',lambda *_, k=k:self.field_changed(k))
         self.confirm=tk.BooleanVar(value=self.config_confirmed); tk.Checkbutton(b,text='Ich bestätige: Die gewählte ROM ist mein unrandomisiertes Original.',variable=self.confirm,bg=C['card'],fg=C['text'],activebackground=C['card'],activeforeground=C['text'],selectcolor=C['raised'],font=F(),command=self.mark_draft).pack(anchor='w',pady=(12,4))
-        self.auto_launch=tk.BooleanVar(value=self.cfg.get('auto_launch',True)); tk.Checkbutton(b,text='Azahar nach erfolgreicher Generierung automatisch starten',variable=self.auto_launch,bg=C['card'],fg=C['text'],activebackground=C['card'],activeforeground=C['text'],selectcolor=C['raised'],font=F(),command=self.mark_draft).pack(anchor='w')
         self.actionrow(b,[('Einrichtung speichern',self.save_setup,True),('Einstellungen vergleichen',self.fingerprint,False)])
         self.setup_status=label(b,'',10,muted=True,wraplength=650); self.setup_status.pack(fill='x',pady=(8,0))
         self.update_fields()
@@ -358,6 +382,7 @@ class App:
     def template_changed(self):
         self.refresh_template_controls(); self.mark_draft()
     def remove_template(self):
+        if localdata.PREVIEW:return self.announce('Testversion: Startvorlage bleibt unverändert.')
         if self.busy or not engine.TEMPLATE.is_file(): return
         if not DIALOG.askyesno('Vorlage zurücksetzen','Gespeicherte Startvorlage endgültig entfernen? Der aktuelle Spielstand, deine ROM und Statistiken bleiben unverändert.',parent=self.root): return
         try:
@@ -368,6 +393,7 @@ class App:
             self.update_fields()
         except Exception as e: self.error('Startvorlage',e)
     def import_template(self,choose=False):
+        if localdata.PREVIEW:return self.announce('Testversion: Startvorlage bleibt unverändert.')
         if self.busy:return
         self.capture_draft()
         try:
@@ -387,25 +413,26 @@ class App:
         if k=='rom' and hasattr(self,'confirm'): self.confirm.set(False)
         self.mark_draft()
     def mark_draft(self):
-        self.setup_dirty=True
-        if self.page=='randomizer' and getattr(self,'setup_status',None) is not None:
-            if getattr(self,'field_job',None): self.root.after_cancel(self.field_job)
-            self.field_job=self.root.after(220,self.refresh_field_status)
+        self.setup_dirty=True; self.capture_draft()
+        if getattr(self,'field_job',None):self.root.after_cancel(self.field_job)
+        self.field_job=self.root.after(250,self.refresh_field_status)
     def refresh_field_status(self):
-        self.field_job=None; self.update_fields()
-        if self.page=='randomizer' and self.setup_dirty and self.confirm.get() and not self.busy:self.save_setup(quiet=True)
+        self.field_job=None;self.update_fields()
+        if self.setup_dirty and self.config_confirmed and not self.busy:self.save_setup(quiet=True)
     def capture_draft(self):
-        if self.page!='randomizer' or not hasattr(self,'vars'): return
-        new={k:v.get().strip() for k,v in self.vars.items()}; self.cfg.update(new); self.cfg['auto_launch']=self.auto_launch.get(); self.cfg['use_template']=self.template_enabled.get(); self.cfg['candy_stacks']=2 if self.template_enabled.get() and self.candy_enabled.get() else 0; self.config_confirmed=self.confirm.get()
+        if self.page=='settings' and self.settings_tab=='paths' and getattr(self,'vars',{}):
+            self.cfg.update({k:v.get().strip() for k,v in self.vars.items()});self.config_confirmed=self.confirm.get()
+        if self.page=='randomizer' and hasattr(self,'template_enabled'):
+            self.cfg.update(auto_launch=self.auto_launch.get() if hasattr(self,'auto_launch') else self.cfg.get('auto_launch',True),use_template=self.template_enabled.get(),candy_stacks=2 if self.template_enabled.get() and self.candy_enabled.get() else 0)
     def update_fields(self):
-        if self.page!='randomizer' or getattr(self,'setup_status',None) is None: return
+        if self.page!='settings' or self.settings_tab!='paths' or getattr(self,'setup_status',None) is None:return
         for k,v in self.vars.items():
-            value=v.get().strip(); status='Fehlt'
+            value=v.get().strip();status='Fehlt'
             if value:
                 try:
-                    p=engine.clean_path(value); status='Gefunden' if p.exists() else ('Wird erstellt' if k=='output' else 'Pfad prüfen')
-                    if k=='saveParent': engine.save_parent(value); status='Erkannt'
-                except Exception: status='Pfad prüfen'
+                    p=engine.clean_path(value);status='Gefunden' if p.exists() else ('Wird erstellt' if k=='output' else 'Pfad prüfen')
+                    if k=='saveParent':engine.save_parent(value);status='Erkannt'
+                except Exception:status='Pfad prüfen'
             self.field_labels[k].config(text=status,fg=C['green'] if status in ('Gefunden','Erkannt') else C['warn'])
         self.setup_status.config(text='Änderungen noch nicht gespeichert.' if self.setup_dirty else 'Einrichtung gespeichert.' if engine.CONFIG.exists() else 'Bitte einmalig prüfen und speichern.')
     def browse(self,k):
@@ -422,73 +449,106 @@ class App:
         try:
             folder=pathlib.Path(p).parent; folder=folder.parent if folder.name=='internal' else folder; imported=engine.read_config(folder)
             for k,v in self.vars.items(): v.set(imported.get(k,''))
-            self.confirm.set(False); self.auto_launch.set(imported.get('auto_launch',True)); self.detect_text='Alte Pfade übernommen. Bitte Original-ROM und Spielstandpfad prüfen.'; self.detect_info.config(text=self.detect_text); self.mark_draft()
+            self.confirm.set(False); self.cfg['auto_launch']=imported.get('auto_launch',True); self.detect_text='Alte Pfade übernommen. Bitte Original-ROM und Spielstandpfad prüfen.'; self.detect_info.config(text=self.detect_text); self.mark_draft()
             old=folder/'tracker.json'
             if old.is_file() and not core.DATA.exists() and not self.s['pairs'] and not self.s['history'] and not self.remote and not self.server and DIALOG.askyesno('Tracker übernehmen','Vorhandenen Tracker und Statistiken aus dieser Version ebenfalls übernehmen?',parent=self.root):
-                s=json.loads(old.read_text(encoding='utf-8-sig')); core.persist(s); core.STATE=s; self.s=copy.deepcopy(s); self.refresh_header()
+                s=core.migrate(json.loads(old.read_text(encoding='utf-8-sig'))); core.persist(s); core.STATE=s; self.s=copy.deepcopy(s); self.refresh_header()
         except Exception as e: self.error('Import',e)
     def autodetect(self):
         if getattr(self,'detect_busy',False) or self.busy: return
-        if self.page=='randomizer': self.capture_draft()
+        if self.page=='settings' and self.settings_tab=='paths': self.capture_draft()
         snapshot=dict(self.cfg); self.detect_busy=True; self.detect_text='Suche in üblichen Installations- und Downloadordnern …'; self.announce(self.detect_text)
-        if self.page=='randomizer': self.detect_info.config(text=self.detect_text)
+        if self.page=='settings' and self.settings_tab=='paths': self.detect_info.config(text=self.detect_text)
         self.worker(lambda:engine.discover(snapshot),self.detect_done,lambda e:self.detect_done((snapshot,{}),str(e)))
     def detect_done(self,result,error=None):
         self.detect_busy=False; found,candidates=result; self.discovery=candidates
-        if self.page=='randomizer': self.capture_draft()
+        if self.page=='settings' and self.settings_tab=='paths': self.capture_draft()
         for k,v in found.items():
             if not self.cfg.get(k) or (k in engine.KEYS and not engine.clean_path(self.cfg[k]).exists()):
                 if v: self.cfg[k]=v
-        if self.page=='randomizer':
+        if self.page=='settings' and self.settings_tab=='paths':
             for k,v in self.vars.items():
                 if self.cfg.get(k) and v.get()!=self.cfg[k]: v.set(self.cfg[k]); self.confirm.set(False) if k=='rom' else None
         amb=[k for k,vals in candidates.items() if len(vals)>1 and not self.cfg.get(k)]; self.detect_text=error or ('Mehrere Treffer für '+', '.join(amb)+'. Bitte dort selbst auswählen.' if amb else 'Suche abgeschlossen. Fehlende Pfade bitte ergänzen; Treffer vor dem Speichern prüfen.')
         self.announce(self.detect_text)
-        if self.page=='randomizer': self.detect_info.config(text=self.detect_text); self.update_fields()
+        if self.page=='settings' and self.settings_tab=='paths': self.detect_info.config(text=self.detect_text); self.update_fields()
     def save_setup(self,quiet=False):
         if self.busy: return False
         self.capture_draft()
         try:
             if not self.config_confirmed: raise ValueError('Bitte bestätige zuerst, dass die ROM dein Original ist.')
-            c=engine.validate(self.cfg,create_output=not quiet); c['confirmed_original']=True; engine.atomic_json(engine.CONFIG,c); self.cfg=c; self.setup_dirty=False
-            if self.page=='randomizer' and self.vars['saveParent'].get()!=c['saveParent']: self.vars['saveParent'].set(c['saveParent'])
+            c=engine.validate(self.cfg,create_output=not quiet and not localdata.PREVIEW); c['confirmed_original']=True; engine.atomic_json(engine.CONFIG,c); self.cfg=c; self.setup_dirty=False
+            if self.page=='settings' and self.settings_tab=='paths' and self.vars['saveParent'].get()!=c['saveParent']: self.vars['saveParent'].set(c['saveParent'])
             self.setup_dirty=False; self.update_fields(); self.announce('Einrichtung gespeichert.'); return True
         except Exception as e:
             if not quiet:self.error('Einrichtung',e)
             return False
     def generate(self):
-        if self.busy: return
-        if not self.save_setup(): return
+        if localdata.PREVIEW:return self.announce('Testversion: ROM und Spielstand bleiben unverändert.')
+        if self.busy or self.net_busy:return
+        if getattr(self,'pending_seed',None):return self.retry_seed()
+        if not self.remote and self.player!=0:return self.announce('Lokale ROM-Generierung gehört zu Spieler 1.')
+        if self.remote and self.s['seeded'][1]:return self.announce('Der Host muss zuerst den nächsten gemeinsamen Run starten.')
+        if not self.config_confirmed:self.open_paths();return self.announce('Bitte Einrichtung prüfen.')
+        if not self.save_setup():return
         c=dict(self.cfg); target=pathlib.Path(c['saveParent'])/engine.TITLE_FOLDER
-        mode=(' Danach wird deine Startvorlage' + (' mit 2 × 999 Superbonbons' if c.get('candy_stacks') else '') + ' eingesetzt.') if c.get('use_template') else ''
-        if not DIALOG.askyesno('Spielstand endgültig löschen?',f'Neue ROM erstellen und anschließend diesen Ordner dauerhaft löschen?\n\n{target}\n\nAzahar muss geschlossen sein. Keine Backups. Cheats bleiben unverändert.{mode}',parent=self.root): return
-        self.busy=True; self.set_job(3,'Prüfe Voraussetzungen …'); self.gen_button.set_enabled(False); self.refresh_template_controls()
-        def run():
-            dest=engine.generate(c,lambda n,m:self.q.put((self.set_job,(n,m))))
-            if c.get('auto_launch'):
-                try: engine.launch(c); return str(dest),True,None
-                except Exception as e: return str(dest),False,str(e)
-            return str(dest),False,None
+        if not DIALOG.askyesno('Neuen Run starten?',f'Neue ROM erstellen und Spielstand endgültig löschen?\n{target}\nAlte Run-Details werden gelöscht. Cheats bleiben unverändert.',parent=self.root):return
+        self.busy=True; self.set_job(3,'Prüfe Voraussetzungen …'); self.gen_button.set_enabled(False);self.refresh_template_controls();self.generation_token=self.s['run_token']
+        def run():return str(engine.generate(c,lambda n,m:self.q.put((self.set_job,(n,m)))))
         self.worker(run,self.generated,self.job_error)
     def set_job(self,pct,text):
         self.job_pct=pct; self.job_text=text; self.announce(text)
         if self.page=='randomizer': self.job_bar.configure(value=pct); self.job_status.config(text=text)
     def generated(self,data):
-        self.busy=False; dest,launched,err=data; self.set_job(100,'Neue ROM bereit. '+('Startvorlage eingesetzt. ' if self.cfg.get('use_template') else '')+('Azahar gestartet.' if launched else 'Azahar nicht gestartet.'));
-        if self.page=='randomizer': self.gen_button.set_enabled(True); self.refresh_template_controls()
-        if err: self.error('ROM fertig – Start fehlgeschlagen',err)
+        self.busy=False; self.reader=live.Reader();self.live_signature=None;self.live_sample=None
+        if self.page=='randomizer':self.gen_button.set_enabled(True);self.refresh_template_controls()
+        if self.s['run_token']!=self.generation_token:
+            return self.error('Run gewechselt','ROM erstellt, aber der gemeinsame Run wurde inzwischen geändert. Bitte mit dem Host abgleichen; Azahar wurde nicht gestartet.')
+        if self.remote:
+            self.pending_seed=(self.remote,self.generation_token)
+            try:engine.atomic_json(self.seed_receipt,{'host':self.remote[0],'run_token':self.generation_token})
+            except OSError:logging.exception('Seed-Beleg konnte nicht gespeichert werden')
+            self.retry_seed()
+        elif self.act('seed',run_token=self.generation_token):self.after_seed()
+    def after_seed(self):
+        self.set_job(100,'Neue ROM und Run bereit.')
+        if self.cfg.get('auto_launch'):self.worker(lambda:engine.launch(dict(self.cfg)),lambda _:self.announce('Azahar gestartet.'),lambda e:self.error('ROM fertig – Start fehlgeschlagen',e))
+    def retry_seed(self):
+        if self.net_busy or self.busy or not self.pending_seed:return
+        remote,token=self.pending_seed
+        if self.remote!=remote or self.s['run_token']!=token:
+            self.pending_seed=None;return self.announce('Alter Run gewechselt. Bitte neuen Seed erstellen.')
+        self.net_busy=True
+        op=dict(kind='seed',player=1,rev=self.s['rev'],run_token=token,protocol=44)
+        def ok(n):
+            self.net_busy=False;self.pending_seed=None;self.seed_receipt.unlink(missing_ok=True);self.accept(n)
+            if n['run_token']==token and n['seeded'][1]:self.after_seed()
+            else:self.announce('Der Host hat bereits den nächsten Run gestartet. Bitte neuen Seed erstellen.')
+        def fail(e):
+            self.net_busy=False;self.announce('ROM fertig · Warte auf Host-Bestätigung. Kein neuer Seed nötig.');logging.warning('Seed-Synchronisation: %s',e)
+        def send():
+            try:return self.request(remote,op)
+            except ValueError:
+                current=self.request(remote)
+                if current['run_token']!=token or current['seeded'][1]:return current
+                raise
+        self.worker(send,ok,fail)
     def job_error(self,e):
         self.busy=False; self.set_job(0,str(e));
         if self.page=='randomizer': self.gen_button.set_enabled(True); self.refresh_template_controls()
         self.error('Randomizer',e)
     def launch(self):
+        if localdata.PREVIEW:return self.announce('Bitte Pokémon Y wie gewohnt in Azahar starten.')
         if self.busy: return
+        if self.pending_seed or (self.remote and not self.s['seeded'][1]):return self.announce('Bitte zuerst den neuen Run synchronisieren bzw. Seed erstellen.')
         if self.save_setup():
             self.worker(lambda:engine.launch(dict(self.cfg)),lambda _:self.announce('Azahar gestartet.'),lambda e:self.error('Azahar',e))
     def quick_launch(self):
+        if localdata.PREVIEW:return self.announce('Bitte Pokémon Y wie gewohnt in Azahar starten.')
         if self.busy:return
+        if self.pending_seed or (self.remote and not self.s['seeded'][1]):return self.announce('Bitte zuerst den neuen Run synchronisieren bzw. Seed erstellen.')
         if not self.config_confirmed or self.setup_dirty:
-            self.show('randomizer'); self.announce('Bitte Einrichtung prüfen.'); return
+            self.open_paths(); self.announce('Bitte Einrichtung prüfen.'); return
         self.worker(lambda:engine.launch(dict(self.cfg)),lambda _:self.announce('Azahar gestartet.'),lambda e:self.error('Azahar',e))
     def setup_shortcut(self,force=False):
         def done(ok):
@@ -540,24 +600,35 @@ class App:
         for w in self.root.winfo_children():w.destroy()
         self.buttons={}; self.page=None; self.shell(); self.show(page); self.update_ui(update_text,update_button); self.announce('Design gespeichert.')
     def build_settings(self):
+        tabs=tk.Frame(self.content,bg=C['bg']);tabs.pack(fill='x',pady=(0,12))
+        for key,title in [('appearance','Design'),('paths','Pfade'),('windows','Windows')]:Button(tabs,title,lambda k=key:self.switch_settings(k),accent=self.settings_tab==key).pack(side='left',padx=(0,8))
+        if self.settings_tab=='paths':self.build_paths();return
+        if self.settings_tab=='windows':
+            self.build_windows();return
         b=self.section('Erscheinungsbild','Wähle dein Design. Einstellungen werden automatisch auf diesem PC gespeichert.')
         for i,name in enumerate(design.THEMES):
             row=tk.Frame(b,bg=C['card']); row.pack(fill='x',pady=4); p=design.palette(name); sw=tk.Canvas(row,width=100,height=34,bg=C['card'],highlightthickness=0); sw.pack(side='left',padx=(0,12))
             for j,k in enumerate(('side','card','red')):rounded(sw,2+j*32,3,31+j*32,30,7,fill=p[k],outline=p['edge'])
             Button(row,name+('  ·  Aktiv' if name==self.appearance.get('theme','Crimson') else ''),lambda n=name:self.set_theme(n),accent=name==self.appearance.get('theme','Crimson')).pack(side='left',fill='x',expand=True)
+    def build_windows(self):
         b=self.section('Windows-Integration','Startmenü und Suchleiste · konsolenloser Start · Soul-Ball-Icon')
         self.actionrow(b,[('Startmenü-Verknüpfung reparieren',lambda:self.setup_shortcut(True),True)])
-        self.actionrow(b,[('Lokale Daten öffnen',self.open_data,False),('Randomizer-Einrichtung',lambda:self.show('randomizer'),False)])
+        self.actionrow(b,[('Lokale Daten öffnen',self.open_data,False),('Pfade',self.open_paths,False)])
         label(b,'Programmversion '+VERSION+'  ·  Lokale Einstellungen bleiben bei Updates erhalten.',9,muted=True,wraplength=600).pack(fill='x',pady=(12,0))
+    def switch_settings(self,key):
+        self.capture_draft()
+        if self.setup_dirty and self.config_confirmed:self.save_setup(quiet=True)
+        if getattr(self,'field_job',None):self.root.after_cancel(self.field_job);self.field_job=None
+        self.page=None;self.settings_tab=key;self.show('settings')
     def open_data(self):
         try:
             if os.name=='nt':os.startfile(str(localdata.DATA_DIR))
             else:self.announce(str(localdata.DATA_DIR))
         except OSError as e:self.error('Lokale Daten',e)
     def build_grave(self):
-        b=self.section('Friedhof','Dokumentierte Todesfälle aus allen Versuchen, einschließlich des aktuellen Runs.')
+        b=self.section('Friedhof','Nur Todesfälle des aktuellen Runs.')
         tree=self.tree(b,[('run','Run',65),('area','Gebiet',130),('a','Spieler 1',125),('b','Spieler 2',125),('player','Verursacher',110),('cause','Todesursache',180)],12)
-        for h in reversed(self.s['history']+[self.s]):
+        for h in [self.s]:
             for x in h['pairs']:
                 if x['status']!='Tot':continue
                 idx=x.get('death_player'); tree.insert('','end',values=(h['run'],x['area'],*x['mons'],h['players'][idx] if idx in (0,1) else '–',x.get('cause','')),tags=('Tot',))
@@ -582,39 +653,38 @@ class App:
     def request(self,remote,op=None):
         url,token=remote; data=None if op is None else json.dumps(op).encode(); req=urllib.request.Request(url+'/state',data=data,headers={'Authorization':token,'Content-Type':'application/json'});
         try:
-            with urllib.request.urlopen(req,timeout=3) as r: return json.load(r)
+            with urllib.request.urlopen(req,timeout=3) as r:
+                n=json.load(r)
+                if n.get('protocol')!=44:raise ValueError('Beide Manager müssen V4.4 verwenden.')
+                return n
         except urllib.error.HTTPError as e: raise ValueError(json.load(e).get('error',str(e)))
     def act(self,kind,**kwargs):
         if self.update_busy: return False
         if self.net_busy: self.announce('Synchronisation läuft. Bitte erneut versuchen.'); return False
-        op=dict(kind=kind,player=self.player,rev=self.s['rev'],**kwargs)
+        op=dict(kind=kind,player=self.player,rev=self.s['rev'],protocol=44,run_token=self.s['run_token']);op.update(kwargs)
         if self.remote:
             remote=self.remote; self.net_busy=True
-            if kind=='notes': self.note_pending=True
             def ok(n):
-                self.net_busy=False; self.note_pending=False
-                if kind=='notes' and self.page=='notes':
-                    self.last_notes=n['notes']; self.notes_dirty=self.notes.get('1.0','end-1c')!=self.last_notes
+                self.net_busy=False
                 self.accept(n); self.announce('Synchronisiert.')
             def fail(e):
-                self.net_busy=False; self.note_pending=False
-                if kind=='notes' and self.page=='notes':
-                    self.last_notes=self.s['notes']; self.notes_dirty=True
-                self.error('Lobby-Aktion',e)
+                self.net_busy=False
+                self.announce(str(e)) if kind=='snapshot' else self.error('Lobby-Aktion',e);self.live_signature=None
             self.worker(lambda:self.request(remote,op),ok,fail); return True
         try:
             with core.LOCK:
-                if core.STATE['rev']!=self.s['rev']: self.accept(copy.deepcopy(core.STATE)); raise ValueError('Stand geändert. Bitte erneut versuchen.')
+                if kind!='seed' and core.STATE['rev']!=self.s['rev']: self.accept(copy.deepcopy(core.STATE)); raise ValueError('Stand geändert. Bitte erneut versuchen.')
                 n=core.apply(core.STATE,op); core.persist(n); core.STATE=n
             self.accept(copy.deepcopy(n)); return True
-        except Exception as e:self.error('Aktion',e); return False
+        except Exception as e:
+            if kind=='snapshot':self.announce(str(e))
+            else:self.error('Aktion',e)
+            return False
     def accept(self,n):
-        prev=self.s; self.s=n; self.refresh_header()
-        if self.page=='notes':
-            if not self.notes_dirty:
-                self.notes.delete('1.0','end'); self.notes.insert('1.0',n['notes']); self.notes.edit_modified(False); self.last_notes=n['notes']
-            elif n['notes']!=self.last_notes: self.announce('Notizkonflikt: Bitte „Jetzt speichern“ wählen.')
-        elif self.page=='pairs':
+        prev=self.s; self.s=core.migrate(n); n=self.s; self.refresh_header()
+        if n['run_token']!=prev['run_token']:
+            self.reader=live.Reader();self.live_sample=None;self.live_signature=None
+        if self.page=='pairs':
             if n['players']!=prev['players']:
                 self.pair_tree.heading('a',text=n['players'][0]);self.pair_tree.heading('b',text=n['players'][1])
             if n['pairs']!=prev['pairs'] or n['run']!=prev['run']:
@@ -624,14 +694,16 @@ class App:
                     elif i>=len(prev['pairs']) or x!=prev['pairs'][i]:self.pair_tree.item(iid,values=values,tags=(x['status'],))
                 for iid in self.pair_tree.get_children():
                     if int(iid)>=len(n['pairs']):self.pair_tree.delete(iid)
-        elif self.page in ('overview','stats','grave') and any(n.get(k)!=prev.get(k) for k in ('run','pairs','badges','history','players','ready')):
-            old=self.canvas.yview()[0]; sel=self.hist_tree.selection() if self.page=='stats' else (); self.show(self.page); self.root.update_idletasks(); self.canvas.yview_moveto(old)
-            if self.page=='stats' and sel and self.hist_tree.exists(sel[0]):self.hist_tree.selection_set(sel[0])
+        elif self.page=='lobby' and (n['seeded']!=prev['seeded'] or n['run_token']!=prev['run_token']):self.show('lobby')
+        elif self.page in ('overview','stats','grave','live') and any(n.get(k)!=prev.get(k) for k in ('run','pairs','badges','players','ready','live') if self.page in ('stats','live') or k!='live'):
+            old=self.canvas.yview()[0]; self.show(self.page); self.root.update_idletasks(); self.canvas.yview_moveto(old)
         if n['run']==prev['run']:
             known={x['area'] for x in prev['pairs'] if x['status']=='Tot'}; new=[x['area'] for x in n['pairs'] if x['status']=='Tot' and x['area'] not in known]
             if new: self.root.bell(); self.announce('Soul Link verloren: '+', '.join(new))
     def poll(self):
-        if self.remote and not self.net_busy:
+        if self.pending_seed and self.remote and not self.net_busy and not self.busy:
+            self.retry_seed()
+        elif self.remote and not self.net_busy and not self.busy:
             remote=self.remote; self.net_busy=True
             def ok(n):
                 self.net_busy=False
@@ -640,7 +712,7 @@ class App:
                 self.connection.config(text='Lobby verbunden')
             def fail(e): self.net_busy=False; self.connection.config(text='Verbindung unterbrochen')
             self.worker(lambda:self.request(remote),ok,fail)
-        elif not self.remote:
+        elif not self.remote and not self.busy:
             with core.LOCK: n=copy.deepcopy(core.STATE)
             if n['rev']!=self.s['rev']: self.accept(n)
         self.root.after(1400,self.poll)
@@ -660,21 +732,44 @@ class App:
             if not DIALOG.askyesno('Tod bestätigen','Beide Pokémon endgültig als tot markieren?',parent=self.root):return
             cause=DIALOG.askstring('Todesursache','Ort / Ursache (optional):',parent=self.root) or ''
         self.act('status',index=int(sel[0]),status=kind,cause=cause)
+    def correct_pair(self):
+        sel=self.pair_tree.selection()
+        if not sel:return self.announce('Wähle ein Paar.')
+        row=self.s['pairs'][int(sel[0])]
+        if row.get('status')=='Tot' and row.get('cause')=='K. o. automatisch erkannt' and row.get('death_player')==self.player:
+            if DIALOG.askyesno('Fehlerkennung korrigieren','Nur zurücksetzen, wenn tatsächlich kein K. o. stattgefunden hat. Beide Pokémon sind danach wieder als Box eingetragen.',parent=self.root):self.act('correct_death',index=int(sel[0]))
+            return
+        name=DIALOG.askstring('Korrektur','Pokémonname oder FEHLGESCHLAGEN:',initialvalue=row['mons'][self.player],parent=self.root)
+        if name:self.act('correct',index=int(sel[0]),name=name)
+    def assign_pair(self):
+        sel=self.pair_tree.selection()
+        if not sel:return self.announce('Wähle ein Paar.')
+        info=self.s['live'][self.player] or {}; mons=info.get('mons',[])
+        used={x.get('ids',[None,None])[self.player] for i,x in enumerate(self.s['pairs']) if i!=int(sel[0])}
+        mons=[m for m in mons if m['id'] not in used]
+        if not mons:return self.announce('Keine noch zuordenbaren Pokémon erkannt.')
+        win=tk.Toplevel(self.root);win.title('Pokémon zuordnen');win.configure(bg=C['bg']);win.transient(self.root);desktop.set_icon(win)
+        wrap,body=card(win,'Pokémon auswählen');wrap.pack(fill='both',expand=True,padx=12,pady=12);win.geometry('600x450')
+        tree=self.tree(body,[('name','Pokémon',160),('area','Fangort',200),('place','Aufenthalt',100)],8)
+        for i,m in enumerate(mons):tree.insert('','end',iid=str(i),values=(m['name'],live.area_name(m['location']) or 'Unbekannt','Team' if m['party'] else 'Box'))
+        index=int(sel[0]);token=self.s['run_token']
+        def apply():
+            chosen=tree.selection()
+            if chosen and token==self.s['run_token']:
+                self.act('assign',index=index,id=mons[int(chosen[0])]['id']);win.destroy()
+        Button(body,'Zuordnen',apply,accent=True).pack(fill='x');win.grab_set()
     def progress(self):
         n=DIALOG.askinteger('Fortschritt','Orden 0–8, Top 4 = 9, Champion = 10',initialvalue=self.s['badges'][self.player],minvalue=0,maxvalue=10,parent=self.root)
         if n is not None:self.act('progress',value=n)
     def reset(self):
-        if self.remote:return DIALOG.showinfo('Lobby','Nur der Host kann abschließen.',parent=self.root)
-        if self.server and not all(self.s['ready']):return DIALOG.showinfo('Lobby','Beide Spieler müssen bereit sein.',parent=self.root)
-        if DIALOG.askyesno('Run abschließen','Tracker archivieren und neuen Tracker starten? ROM und Spielstand bleiben unverändert.',parent=self.root):
-            result=DIALOG.askstring('Ergebnis','Gewonnen, verloren oder abgebrochen:',parent=self.root)
-            if result:self.act('reset',result=result.strip())
+        self.show('randomizer')
     def name(self):
         n=DIALOG.askstring('Name','Dein Spielername:',initialvalue=self.s['players'][self.player],parent=self.root)
         if n:self.act('name',value=n)
     def host(self):
+        if localdata.PREVIEW:return self.announce('Lobby im isolierten Einzelspieler-Test nicht verfügbar.')
         if self.update_busy: return
-        if self.remote or self.server:return
+        if self.remote or self.server or self.busy:return
         try:
             self.server=core.Server(('0.0.0.0',8765),core.Handler); self.server.token=secrets.token_urlsafe(18); threading.Thread(target=self.server.serve_forever,daemon=True).start(); self.player=0; ips=socket.gethostbyname_ex(socket.gethostname())[2]; self.lobby_text='Host-IP: '+', '.join(ips)+'\nPort 8765\nLobby-Code: '+self.server.token; self.copy_code(); self.show('lobby')
         except Exception as e:
@@ -683,47 +778,28 @@ class App:
     def copy_code(self):
         if self.server:self.root.clipboard_clear(); self.root.clipboard_append(self.server.token); self.announce('Lobby-Code kopiert.')
     def join(self):
+        if localdata.PREVIEW:return self.announce('Lobby im isolierten Einzelspieler-Test nicht verfügbar.')
         if self.update_busy: return
-        if self.remote or self.server or self.net_busy:return
+        if self.remote or self.server or self.net_busy or self.busy:return
         addr=DIALOG.askstring('Host','IP des Hosts (LAN / privates VPN):',parent=self.root)
         if not addr:return
         token=DIALOG.askstring('Lobby-Code','Code des Hosts:',parent=self.root)
         if not token:return
         remote=('http://'+addr.strip()+':8765',token.strip()); self.net_busy=True
-        def ok(n): self.net_busy=False; self.remote=remote; self.player=1; self.s=n; self.lobby_text='Verbunden mit '+addr; self.show('lobby')
+        def ok(n):
+            self.net_busy=False; self.remote=remote; self.player=1; self.s=core.migrate(n); self.reader=live.Reader();self.live_signature=None;self.live_sample=None;self.lobby_text='Verbunden mit '+addr; self.show('lobby')
+            try:
+                receipt=json.loads(self.seed_receipt.read_text(encoding='utf-8'))
+                if receipt=={'host':remote[0],'run_token':self.s['run_token']}:self.pending_seed=(remote,self.s['run_token']);self.retry_seed()
+            except (OSError,ValueError):pass
         def fail(e): self.net_busy=False; self.error('Lobby',e)
         self.worker(lambda:self.request(remote),ok,fail)
     def disconnect(self):
-        if self.net_busy:return
+        if self.net_busy or self.busy:return
+        self.pending_seed=None
         if self.server:self.server.shutdown(); self.server.server_close(); self.server=None
         if self.remote:self.remote=None; self.s=copy.deepcopy(core.STATE)
-        self.player=0; self.lobby_text='Keine Verbindung eingerichtet.'; self.show('lobby')
-    def notes_changed(self,e=None):
-        if not self.notes.edit_modified():return
-        self.notes.edit_modified(False); self.notes_dirty=self.notes.get('1.0','end-1c')!=self.last_notes
-        if self.notes_job:self.root.after_cancel(self.notes_job)
-        self.notes_job=self.root.after(900,self.auto_notes)
-    def auto_notes(self):
-        self.notes_job=None
-        if self.page=='notes' and self.notes_dirty and self.s['notes']==self.last_notes:
-            if self.net_busy: self.notes_job=self.root.after(500,self.auto_notes)
-            else: self.save_notes(auto=True)
-    def save_notes(self,auto=False):
-        if self.page!='notes' or not self.notes_dirty:return
-        if self.s['notes']!=self.last_notes and (auto or not DIALOG.askyesno('Notizkonflikt','Partner hat Notizen geändert. Mit deiner Fassung überschreiben?',parent=self.root)):return
-        if self.net_busy:self.announce('Notizen noch nicht gespeichert – bitte erneut versuchen.'); return
-        val=self.notes.get('1.0','end-1c'); previous=self.last_notes; self.notes_dirty=False; self.last_notes=val
-        if not self.act('notes',value=val): self.notes_dirty=True; self.last_notes=previous
-    def details(self):
-        sel=self.hist_tree.selection(); h=self.s['history'][int(sel[0])] if sel else self.s; win=tk.Toplevel(self.root); win.title('Friedhof / Run-Details'); win.geometry('680x480'); win.configure(bg=C['bg']); t=tk.Text(win,bg=C['card'],fg=C['text'],font=F(),wrap='word',padx=18,pady=18,relief='flat'); t.pack(fill='both',expand=True,padx=12,pady=12); lines=[]
-        for x in h['pairs']:
-            if x['status']=='Tot': lines.append(f'{x["area"]}: {" / ".join(x["mons"])} – {x.get("cause","")}')
-        t.insert('1.0','\n'.join(lines) or 'Keine toten Paare.'); t.insert('end','\n\nNotizen:\n'+h['notes']); t.configure(state='disabled')
-    def export(self):
-        p=filedialog.asksaveasfilename(parent=self.root,defaultextension='.json',filetypes=[('JSON','*.json')]);
-        if p:
-            try: engine.atomic_json(pathlib.Path(p),self.s); self.announce('Statistiken exportiert.')
-            except Exception as e:self.error('Export',e)
+        self.player=0;self.reader=live.Reader();self.live_signature=None;self.live_sample=None; self.lobby_text='Keine Verbindung eingerichtet.'; self.show('lobby')
     def update_ui(self,text,button='Update suchen',enabled=True):
         self.update_status.config(text=text); self.update_button.label=button; self.update_button.set_enabled(enabled)
         if getattr(self,'update_dialog',None) is not None: self.update_dialog_status.config(text=text)
@@ -737,16 +813,12 @@ class App:
             self.update_check_busy=False; self.update_ui('Update-Server nicht erreichbar','Update suchen')
         self.worker(updater.check,ok,fail)
     def install_update(self):
+        if localdata.PREVIEW:return
         if self.update_busy or self.update_check_busy: return
         if self.busy or getattr(self,'detect_busy',False): return self.announce('Bitte laufenden Randomizer-Vorgang abschließen.')
         if self.server or self.remote or self.net_busy: return self.announce('Bitte Lobby vor dem Update trennen.')
-        if self.page=='notes' and self.notes_dirty:
-            self.save_notes()
-            if self.notes_dirty or self.net_busy: return
-        if self.page=='randomizer': self.capture_draft()
-        if self.setup_dirty:
-            if self.page!='randomizer': self.show('randomizer')
-            if not self.save_setup(): return
+        self.capture_draft()
+        if self.setup_dirty and not self.save_setup():return
         self.update_busy=True; self.busy=True
         self.update_dialog=tk.Toplevel(self.root); self.update_dialog.title('Soul Link Manager · Update'); self.update_dialog.configure(bg=C['card']); self.update_dialog.resizable(False,False); self.update_dialog.transient(self.root); self.update_dialog.protocol('WM_DELETE_WINDOW',lambda:None)
         label(self.update_dialog,'Update',16,bold=True).pack(fill='x',padx=24,pady=(20,8)); self.update_dialog_status=label(self.update_dialog,'',10,muted=True,wraplength=310); self.update_dialog_status.pack(fill='x',padx=24,pady=(0,12)); bar=ttk.Progressbar(self.update_dialog,mode='indeterminate',length=310); bar.pack(padx=24,pady=(0,24)); bar.start(16); self.update_dialog.grab_set()
@@ -773,10 +845,8 @@ class App:
     def close(self):
         if self.update_busy: return DIALOG.showinfo('Update','Update läuft.',parent=self.root)
         if self.busy:return DIALOG.showinfo('Randomizer','Die ROM-Erstellung läuft. Schließen ist erst nach Abschluss möglich.',parent=self.root)
-        if self.page=='randomizer' and self.setup_dirty and self.confirm.get():self.save_setup(quiet=True)
-        if self.page=='notes' and self.notes_dirty:
-            self.save_notes();
-            if self.notes_dirty or self.net_busy:return
+        self.capture_draft()
+        if self.setup_dirty and self.config_confirmed:self.save_setup(quiet=True)
         if self.net_busy:return DIALOG.showinfo('Lobby','Eine Synchronisation läuft gerade.',parent=self.root)
         if self.server:self.server.shutdown(); self.server.server_close()
         self.persist_geometry(); self.root.destroy()
@@ -796,6 +866,8 @@ if __name__=='__main__':
     try:
         localdata.prepare(choose=choose_old)
         core.STATE=core.load()
+        if localdata.PREVIEW and not core.STATE['seeded'][0]:
+            core.STATE['seeded'][0]=True;core.persist(core.STATE)
         root.deiconify(); App(root); root.update_idletasks()
         ready=os.environ.pop('SLM_UPDATE_READY',None)
         if ready: pathlib.Path(ready).write_text('ready',encoding='utf-8')

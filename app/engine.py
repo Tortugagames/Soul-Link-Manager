@@ -2,7 +2,7 @@
 from pathlib import Path
 import csv, hashlib, json, os, re, shutil, stat, struct, subprocess, tempfile, time
 import startsave
-from localdata import DATA_DIR
+from localdata import DATA_DIR, PREVIEW
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = DATA_DIR / 'config.json'
@@ -182,6 +182,7 @@ def remove_start_template():
 
 def generate(c, progress=lambda *args:None, runner=subprocess.run, closed=assert_closed):
     """Produce valid-looking CXI before replacing output/deleting only the Y save directory."""
+    if PREVIEW:raise RuntimeError('Testversion: ROM und Spielstand bleiben unverändert.')
     c=validate(c)
     out=Path(c['output']); dest=out/DEST; target=Path(c['saveParent'])/TITLE_FOLDER
     closed(c); assert_save_safe(target)

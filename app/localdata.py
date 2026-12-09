@@ -2,7 +2,9 @@
 import os, json, shutil, tempfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.environ.get('LOCALAPPDATA') or (Path.home()/'.local'/'share'))/'SoulLinkManager'
+STABLE_DIR = Path(os.environ.get('LOCALAPPDATA') or (Path.home()/'.local'/'share'))/'SoulLinkManager'
+PREVIEW = os.environ.get('SLM_DEV_PROFILE')=='1' or (ROOT/'DEV_PREVIEW').is_file()
+DATA_DIR = STABLE_DIR.with_name('SoulLinkManager-Dev44') if PREVIEW else STABLE_DIR
 NAMES = ('config.json','tracker.json','start_template.bin','azahar_path.txt')
 
 def legacy_files(folder):
@@ -45,6 +47,11 @@ def copy_missing(source, dest):
 
 def prepare(root=ROOT, dest=DATA_DIR, choose=None):
     dest=Path(dest); dest.mkdir(parents=True,exist_ok=True)
+    if PREVIEW:
+        # Copy only configuration; never change the stable tracker or game saves.
+        if not (dest/'config.json').exists() and (STABLE_DIR/'config.json').is_file():
+            shutil.copyfile(STABLE_DIR/'config.json',dest/'config.json')
+        return []
     marker=dest/'.migration-v42'
     if marker.exists(): return []
     # Already-established local profiles must never be merged with a different old run.
