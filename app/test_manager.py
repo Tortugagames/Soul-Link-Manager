@@ -131,7 +131,7 @@ class EngineTests(unittest.TestCase):
     def test_migration(self):
         d=self.root/'old'; (d/'internal').mkdir(parents=True); (d/'internal'/'config.json').write_text(json.dumps(self.c)); (d/'internal'/'azahar_path.txt').write_text(self.c['azahar']); self.assertEqual(engine.read_config(d)['saveParent'],self.c['saveParent'])
     def test_discovery(self):
-        result,candidates=engine.discover({},roots=[self.root]); self.assertEqual(pathlib.Path(result['jar']),pathlib.Path(self.c['jar'])); self.assertEqual(pathlib.Path(result['rom']),pathlib.Path(self.c['rom']))
+        result,candidates=engine.discover({},roots=[self.root]); self.assertTrue(pathlib.Path(result['jar']).samefile(self.c['jar'])); self.assertTrue(pathlib.Path(result['rom']).samefile(self.c['rom']))
 
 class TrackerTests(unittest.TestCase):
     def test_link_archive(self):
