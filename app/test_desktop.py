@@ -1,6 +1,8 @@
 import base64, json, pathlib, struct, tempfile, unittest, hashlib
 from unittest.mock import patch
-import desktop, design, core, updater
+import desktop, design, core, updater, manager
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 class DesktopTests(unittest.TestCase):
     def test_icon(self):
@@ -27,5 +29,26 @@ class DesktopTests(unittest.TestCase):
     def test_release_manifest(self):
         root=pathlib.Path(__file__).resolve().parent.parent; m=json.loads((root/'update.json').read_text()); updater.check_manifest(m)
         for path,h in m['files'].items(): self.assertEqual(hashlib.sha256((root/'app'/path).read_bytes()).hexdigest(),h)
+
+class UpdateInterfaceTests(unittest.TestCase):
+    def fake(self):
+        app=SimpleNamespace(update_busy=False,update_check_busy=False,update_available=None,update_ui=Mock(),worker=Mock(),root=Mock(),check_update=Mock())
+        app.update_tick=lambda:manager.App.update_tick(app)
+        return app
+    def test_ten_second_timer(self):
+        a=self.fake();manager.App.update_tick(a);a.root.after.assert_called_once_with(10000,a.update_tick);a.check_update.assert_called_once()
+    @patch.object(manager.localdata,'PREVIEW',False)
+    def test_update_states(self):
+        a=self.fake();manager.App.check_update(a);_,ok,fail=a.worker.call_args.args
+        ok(None);a.update_ui.assert_called_with('V'+manager.VERSION+' · Aktuell','Updaten',False)
+        manager.App.check_update(a);_,ok,fail=a.worker.call_args.args
+        m={'version':'99.0.0'};ok(m);self.assertEqual(a.update_available,m);a.update_ui.assert_called_with('V99.0.0 · Update verfügbar','Jetzt updaten',True)
+        manager.App.check_update(a);_,ok,fail=a.worker.call_args.args;fail(OSError());a.update_ui.assert_called_with('Update-Server nicht erreichbar','Jetzt updaten',True)
+        manager.App.check_update(a);_,ok,fail=a.worker.call_args.args;ok(None);self.assertIsNone(a.update_available)
+    @patch.object(manager.localdata,'PREVIEW',False)
+    def test_no_overlapping_checks(self):
+        a=self.fake();manager.App.check_update(a);manager.App.check_update(a);a.worker.assert_called_once()
+    def test_common_dimensions(self):
+        self.assertEqual(design.BUTTON_HEIGHT,54);self.assertTrue({'copy','download','user','bot','logout','menu'}.issubset(design.ICONS))
 
 if __name__=='__main__':unittest.main()

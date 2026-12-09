@@ -1,6 +1,13 @@
-# Soul Link Manager 4.4.3 – Geschenke & Soul Links
+# Soul Link Manager 4.5.0 – Design & Interface
 
 Update über den Manager. Beide echten Spieler sollten dieselbe Version verwenden.
+
+## Neu in 4.5.0
+
+- Einheitliche 54-px-Buttons, neue Outline-Icons, überarbeitete Rundungen, Karten, sechs Farbthemen und markierte aktive Navigation. Reihenfolge: Spiel starten, Randomizer, Einstellungen, Lobby mit bedingt sichtbarer Run-Gruppe. Bei kleinem Fenster scrollt die Navigation; Spielstart und Update bleiben verfügbar.
+- Lobby: Spieler-Karten, rechts Host-IP (bei mehreren Adressen auswählbar), Port und Lobby-Code mit eigenen Kopierbuttons. Auf kleinen Fenstern werden die Karten untereinander angeordnet. Hosten/Beitreten nur ohne aktive Lobby; Testlobby bleibt unterstützt.
+- Automatische GitHub-Prüfung beim Start und alle zehn Sekunden, ohne parallele Abfragen oder automatisches Installieren. Aktuell = deaktiviertes Updaten, neues Update = Jetzt updaten. Vor Installation laufende Vorgänge beenden und Lobby trennen. Bei Netzfehler wird erneut geprüft.
+- Dezente Hover-Effekte, Tooltips bei eingeklappter Navigation, kurz sichtbare Toasts für Kopieren und neue/verlorene Soul Links. Keine Änderungen an RAM-Lese-, Seed- oder Encounter-Logik.
 
 ## Neu in 4.4.3
 

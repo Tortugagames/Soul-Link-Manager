@@ -2,7 +2,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 import pathlib, json, time, threading, copy, queue, socket, secrets, urllib.request, urllib.error, os, sys
 import core, engine, startsave, localdata, updater, desktop, design, live
-import logging, datetime, re, base64, struct
+import logging, datetime, re, base64, struct, math
 import tkinter.font as tkfont
 from version import VERSION
 
@@ -12,23 +12,37 @@ F=lambda n=10,w='normal':(FONT,n,w)
 
 def rounded(canvas,x1,y1,x2,y2,r,**kw):
     r=max(0,min(r,(x2-x1)/2,(y2-y1)/2))
-    return canvas.create_polygon(x1+r,y1,x2-r,y1,x2,y1,x2,y1+r,x2,y2-r,x2,y2,x2-r,y2,x1+r,y2,x1,y2,x1,y2-r,x1,y1+r,x1,y1,smooth=True,splinesteps=20,**kw)
+    points=[]
+    for cx,cy,start in ((x2-r,y1+r,-90),(x2-r,y2-r,0),(x1+r,y2-r,90),(x1+r,y1+r,180)):
+        for step in range(9):
+            theta=math.radians(start+step*90/8);points.extend((cx+r*math.cos(theta),cy+r*math.sin(theta)))
+    return canvas.create_polygon(*points,**kw)
 
 class Button(tk.Canvas):
     def __init__(self,parent,text,command,*,accent=False,bg=None,nav=False,icon=None):
-        self.accent=accent; self.icon=icon; self.compact=False; self.drawn=None; self.hover_amount=0.0; self.hover_job=None; self.base=C['red'] if accent else C['raised']; self.hover=C['hover'] if accent else C['edge']; self.command=command; self.label=text; self.nav=nav; self.active=False; self.enabled=True; self.inside=False; self.parentbg=bg or parent.cget('bg'); self.textfont=tkfont.Font(parent,font=F(10,'bold')); self.label_width=self.textfont.measure(text)
-        super().__init__(parent,bg=self.parentbg,highlightthickness=0,bd=0,height=38 if nav else 42,width=max(110,self.label_width+32+(26 if icon else 0)),cursor='hand2',takefocus=True)
-        self.bind('<Configure>',self.draw); self.bind('<Enter>',lambda e:self.over(True)); self.bind('<Leave>',lambda e:self.over(False)); self.bind('<Button-1>',lambda e:self.focus_set()); self.bind('<ButtonRelease-1>',lambda e:self.click() if 0<=e.x<self.winfo_width() and 0<=e.y<self.winfo_height() else None); self.bind('<Return>',lambda e:self.click()); self.bind('<space>',lambda e:self.click()); self.bind('<FocusIn>',self.draw); self.bind('<FocusOut>',self.draw)
+        self.accent=accent; self.icon=icon; self.compact=False; self.drawn=None; self.hover_amount=0.0; self.hover_job=None; self.base=C['red'] if accent else C['raised']; self.hover=C['hover'] if accent else C['edge']; self.command=command; self.label=text; self.nav=nav; self.active=False; self.enabled=True; self.inside=False; self.parentbg=bg or parent.cget('bg'); self.fg_override=None; self.textfont=tkfont.Font(parent,font=F(11,'bold')); self.label_width=self.textfont.measure(text)
+        super().__init__(parent,bg=self.parentbg,highlightthickness=0,bd=0,height=design.BUTTON_HEIGHT,width=max(110,self.label_width+32+(26 if icon else 0)),cursor='hand2',takefocus=True)
+        self.tip=None; self.tip_job=None; self.bind('<Configure>',self.draw); self.bind('<Enter>',lambda e:self.over(True)); self.bind('<Leave>',lambda e:self.over(False)); self.bind('<Button-1>',lambda e:self.focus_set()); self.bind('<ButtonRelease-1>',lambda e:self.click() if 0<=e.x<self.winfo_width() and 0<=e.y<self.winfo_height() else None); self.bind('<Return>',lambda e:self.click()); self.bind('<space>',lambda e:self.click()); self.bind('<FocusIn>',self.draw); self.bind('<FocusOut>',self.draw)
     def over(self,b):
         self.inside=b
         if self.hover_job is not None:self.after_cancel(self.hover_job);self.hover_job=None
         self.animate_hover()
+        if self.tip_job is not None:self.after_cancel(self.tip_job);self.tip_job=None
+        if self.tip is not None:self.tip.destroy();self.tip=None
+        if b and self.compact and self.label:self.tip_job=self.after(550,self.show_tip)
+    def show_tip(self):
+        self.tip_job=None
+        if not self.inside or not self.compact:return
+        self.tip=tk.Toplevel(self);self.tip.overrideredirect(True);self.tip.geometry(f'+{self.winfo_rootx()+self.winfo_width()+8}+{self.winfo_rooty()+12}')
+        tk.Label(self.tip,text=self.label,bg=C['raised'],fg=C['text'],font=F(10),padx=10,pady=6).pack()
     def animate_hover(self):
         self.hover_job=None; target=1.0 if self.inside else 0.0
         self.hover_amount=min(1.0,self.hover_amount+.25) if target else max(0.0,self.hover_amount-.25)
         self.draw()
         if self.hover_amount!=target:self.hover_job=self.after(18,self.animate_hover)
     def destroy(self):
+        if self.tip_job is not None:self.after_cancel(self.tip_job)
+        if self.tip is not None:self.tip.destroy();self.tip=None
         if self.hover_job is not None:
             try:self.after_cancel(self.hover_job)
             except tk.TclError:pass
@@ -41,29 +55,31 @@ class Button(tk.Canvas):
         w,h=self.winfo_width(),self.winfo_height(); signature=(w,h,self.label,self.hover_amount,self.active,self.enabled,self.compact,self.focus_get()==self)
         if signature==self.drawn:return
         self.drawn=signature; self.delete('all'); fill=self.blend(self.base,self.hover)
-        if self.nav: fill=C['soft'] if self.active else self.blend(self.parentbg,C['navhover'])
+        if self.nav: fill=C['soft'] if self.active else self.blend(C['navbase'] if self.parentbg==C['side'] else self.parentbg,C['navhover'])
         if not self.enabled: fill=C['card']
-        rounded(self,1,1,w-1,h-1,13,fill=fill,outline=C['muted'] if self.focus_get()==self else fill)
-        color=(C['accent_text'] if self.accent else C['text']) if self.enabled else C['muted']
+        if w<4 or h<4:return
+        rounded(self,1,1,w-1,h-1,11,fill=fill,outline=C['muted'] if self.focus_get()==self else fill)
+        color=(self.fg_override or (C['accent_text'] if self.accent else C['text'])) if self.enabled else C['disabled']
+        if self.nav and self.active:rounded(self,3,10,6,h-10,2,fill=C['red'],outline='')
         if self.icon:
-            x=(w-20)/2 if self.compact else 13 if self.nav else max(8,(w-self.textfont.measure(self.label)-26)/2)
+            x=(w-20)/2 if self.compact else 16 if self.nav else max(8,(w-self.textfont.measure(self.label)-28)/2)
             design.draw_icon(self,self.icon,x,(h-20)/2,C['danger'] if self.nav and self.active else color,20)
         if not self.compact:
-            self.create_text(42 if self.nav and self.icon else 15 if self.nav else w/2+(13 if self.icon else 0),h/2,text=self.label,anchor='w' if self.nav else 'center',font=F(10,'bold' if self.active or not self.nav else 'normal'),fill=color)
+            self.create_text(46 if self.nav and self.icon else 15 if self.nav else w/2+(14 if self.icon else 0),h/2,text=self.label,anchor='w' if self.nav else 'center',font=F(11,'bold' if self.active or not self.nav else 'normal'),fill=color,width=max(1,w-(53 if self.nav and self.icon else 35 if self.icon else 16)))
 
-    def set_enabled(self,b): self.enabled=b; self.draw()
+    def set_enabled(self,b): self.enabled=b; self.configure(cursor='hand2' if b else 'arrow',takefocus=b); self.draw()
 
 class Card(tk.Canvas):
     def __init__(self,parent):
         super().__init__(parent,bg=parent.cget('bg'),bd=0,highlightthickness=0,height=60,width=120)
-        self.body=tk.Frame(self,bg=C['card']); self.win=self.create_window(17,17,anchor='nw',window=self.body); self.shape=None; self.last_size=None; self.height_job=None
+        self.body=tk.Frame(self,bg=C['card']); self.win=self.create_window(design.CARD_PADDING,design.CARD_PADDING,anchor='nw',window=self.body); self.shape=None; self.last_size=None; self.height_job=None
         self.bind('<Configure>',self.layout); self.body.bind('<Configure>',self.queue_height)
     def queue_height(self,e=None):
         if self.height_job is None:self.height_job=self.after_idle(self.resize_height)
     def resize_height(self):
         self.height_job=None
         if not self.winfo_exists(): return
-        h=self.body.winfo_reqheight()+34
+        h=self.body.winfo_reqheight()+2*design.CARD_PADDING
         if int(self.cget('height'))!=h: self.configure(height=h)
     def destroy(self):
         if self.height_job is not None:
@@ -74,9 +90,9 @@ class Card(tk.Canvas):
         w,h=self.winfo_width(),self.winfo_height()
         if (w,h)==self.last_size:return
         self.last_size=(w,h)
-        if int(float(self.itemcget(self.win,'width')))!=max(1,w-34):self.itemconfigure(self.win,width=max(1,w-34))
+        if int(float(self.itemcget(self.win,'width')))!=max(1,w-2*design.CARD_PADDING):self.itemconfigure(self.win,width=max(1,w-2*design.CARD_PADDING))
         if self.shape: self.delete(self.shape)
-        self.shape=rounded(self,1,1,w-1,h-1,20,fill=C['card'],outline=C['edge']); self.tag_lower(self.shape); self.queue_height()
+        self.shape=rounded(self,1,1,w-1,h-1,design.CARD_RADIUS,fill=C['card'],outline=C['edge']); self.tag_lower(self.shape); self.queue_height()
 
 def label(parent,text='',size=10,muted=False,bold=False,**kw):
     limit=kw.get('wraplength')
@@ -197,7 +213,7 @@ class PairList(tk.Frame):
 
 class App:
     def __init__(self,root):
-        self.root=root; self.s=copy.deepcopy(core.STATE); self.player=0; self.remote=None; self.server=None; self.busy=False; self.net_busy=False; self.q=queue.Queue(); self.page=None; self.buttons={}; self.config_error=''; self.discovery={}; self.setup_dirty=False; self.config_confirmed=False; self.update_busy=False; self.update_check_busy=False
+        self.root=root; self.s=copy.deepcopy(core.STATE); self.player=0; self.remote=None; self.server=None; self.busy=False; self.net_busy=False; self.q=queue.Queue(); self.page=None; self.buttons={}; self.config_error=''; self.discovery={}; self.setup_dirty=False; self.config_confirmed=False; self.update_busy=False; self.update_check_busy=False; self.update_available=None; self.update_timer=None; self.toast_job=None
         try: self.cfg=engine.read_config(); self.config_confirmed=bool(self.cfg.get('confirmed_original',False))
         except Exception as e: self.cfg={}; self.config_error=str(e)
         self.appearance=desktop.prefs(); self.collapsed=bool(self.appearance.get('collapsed',False)); self.geometry_job=None; self.stats_player='Beide'; self.settings_tab='general'; self.reader=live.Reader(); self.pending_seed=None; self.seed_receipt=localdata.DATA_DIR/'pending_seed.json'; self.live_status='Warte auf Pokémon Y'; self.live_busy=False; self.live_signature=None; self.live_sample=None; self.sprite_images={}; self.sprite_pending={}; self.normal_geometry=None
@@ -211,7 +227,7 @@ class App:
         if self.config_error: self.root.after(100,lambda:DIALOG.showerror('Konfiguration',self.config_error,parent=root))
         if not self.config_confirmed: self.root.after(350,self.autodetect)
         if not localdata.PREVIEW:
-            self.root.after(800,self.check_update);self.root.after(1000,self.setup_shortcut)
+            self.update_timer=self.root.after(800,self.update_tick);self.root.after(1000,self.setup_shortcut)
         else:self.update_ui('Isolierter V4.4-Test','Testversion',False)
         self.root.after(1200,self.live_tick)
     def apply_styles(self):
@@ -224,22 +240,30 @@ class App:
         brand=tk.Frame(side,bg=C['side']); brand.pack(fill='x',padx=12,pady=(14,8)); raw=base64.b64decode(desktop.ICON_DATA); _,_,_,_,_,_,length,offset=struct.unpack_from('<BBBBHHII',raw,6+16); self.brand_image=tk.PhotoImage(data=base64.b64encode(raw[offset:offset+length])); self.brand_icon=tk.Label(brand,image=self.brand_image,bg=C['side'],bd=0); self.brand_icon.pack(side='left',padx=(3,6)); self.brand=label(brand,'Soul Link',15,bold=True); self.brand.pack(side='left'); self.toggle=Button(brand,'',self.toggle_sidebar,nav=True,icon='menu'); self.toggle.configure(width=38,height=38); self.toggle.compact=True; self.toggle.pack(side='right')
         self.version_label=label(side,'POKÉMON Y  /  V'+VERSION,9,muted=True); self.version_label.pack(fill='x',padx=20,pady=(0,10))
         self.identity=label(side,self.local_name,11,bold=True,wraplength=205); self.identity.pack(fill='x',padx=16,pady=(0,8))
-        self.play_button=Button(side,'Spiel starten',self.quick_launch,accent=True,icon='play');self.play_button.base='#b83d55';self.play_button.hover='#d1536d';self.play_button.configure(height=54);self.play_button.pack(fill='x',padx=12,pady=(0,12))
-        self.nav_frame=tk.Frame(side,bg=C['side']); self.nav_frame.pack(fill='x')
+        self.play_button=Button(side,'Spiel starten',self.quick_launch,accent=True,icon='play');self.play_button.base='#ce3655';self.play_button.hover='#df526e';self.play_button.pack(fill='x',padx=12,pady=(0,8))
+        bottom=tk.Frame(side,bg=C['side']); bottom.pack(side='bottom',fill='x',padx=12,pady=10);self.bottom=bottom
+        tk.Frame(bottom,bg=C['edge'],height=1).pack(fill='x',pady=(0,8))
+        self.connection=label(bottom,'Keine aktive Lobby',9,muted=True);self.connection.pack(fill='x',pady=(0,4))
+        self.update_status=label(bottom,'V'+VERSION+' · Prüfe …',9,muted=True,wraplength=202);self.update_status.pack(fill='x',pady=(0,6))
+        self.update_button=Button(bottom,'Updaten',self.install_update,accent=True,icon='download');self.update_button.pack(fill='x');self.update_button.set_enabled(False)
+        # Only the navigation scrolls; the primary action and updater stay accessible.
+        nav_wrap=tk.Frame(side,bg=C['side']);nav_wrap.pack(fill='both',expand=True,padx=6);self.nav_canvas=tk.Canvas(nav_wrap,bg=C['side'],highlightthickness=0,bd=0,yscrollincrement=12);self.nav_scroll=ttk.Scrollbar(nav_wrap,orient='vertical',command=self.nav_canvas.yview);self.nav_canvas.configure(yscrollcommand=self.nav_scroll.set);self.nav_canvas.pack(side='left',fill='both',expand=True)
+        self.nav_frame=tk.Frame(self.nav_canvas,bg=C['side']);self.nav_window=self.nav_canvas.create_window(0,0,anchor='nw',window=self.nav_frame)
+        self.nav_canvas.bind('<Configure>',lambda e:(self.nav_canvas.itemconfigure(self.nav_window,width=e.width),self.resize_nav()))
+        self.nav_frame.bind('<Configure>',self.resize_nav)
         nav={k:(t,ic) for k,t,ic in design.NAV}
         def nav_button(parent,k):
-            t,ic=nav[k];b=Button(parent,t,lambda k=k:self.show(k),nav=True,icon=ic);b.configure(height=34);b.pack(fill='x',padx=7,pady=1);self.buttons[k]=b
-        nav_button(self.nav_frame,'lobby')
-        self.lobby_group=tk.Frame(self.nav_frame,bg=C['card']);self.lobby_group_label=label(self.lobby_group,'LOBBY · RUN',9,muted=True,bold=True);self.lobby_group_label.pack(fill='x',padx=12,pady=(6,2))
-        for k in ('overview','pairs','live','stats','grave'):nav_button(self.lobby_group,k)
+            t,ic=nav[k];b=Button(parent,t,lambda k=k:self.show(k),nav=True,icon=ic);b.pack(fill='x',padx=6,pady=3);self.buttons[k]=b;b.bind('<FocusIn>',lambda e,b=b:self.reveal_nav(b),add='+')
         for k in ('randomizer','settings'):nav_button(self.nav_frame,k)
-        self.refresh_navigation()
-        bottom=tk.Frame(side,bg=C['side']); bottom.pack(side='bottom',fill='x',padx=12,pady=10); self.bottom=bottom; self.connection=label(bottom,'Lokal',10,muted=True); self.connection.pack(fill='x',pady=(0,8)); self.update_status=label(bottom,'Version '+VERSION,9,muted=True,wraplength=202); self.update_status.pack(fill='x',pady=(10,5)); self.update_button=Button(bottom,'Update suchen',self.install_update,icon='refresh'); self.update_button.pack(fill='x')
-        self.nav_frame.pack_configure(after=bottom); self.set_sidebar(self.collapsed,save=False)
+        tk.Frame(self.nav_frame,bg=C['side'],height=18).pack(fill='x')
+        nav_button(self.nav_frame,'lobby')
+        self.lobby_group=tk.Frame(self.nav_frame,bg=C['navgroup']);self.lobby_group_label=label(self.lobby_group,'AKTIVE LOBBY',9,muted=True,bold=True);self.lobby_group_label.pack(fill='x',padx=12,pady=(8,3))
+        for k in ('overview','pairs','live','stats','grave'):nav_button(self.lobby_group,k)
+        self.refresh_navigation();self.set_sidebar(self.collapsed,save=False)
         main=tk.Frame(self.root,bg=C['bg']); main.pack(side='left',fill='both',expand=True)
         head=tk.Frame(main,bg=C['bg']); head.pack(fill='x',padx=28,pady=(20,15)); self.title=label(head,'',23,bold=True); self.title.pack(side='left'); self.head_status=label(head,'',10,muted=True); self.head_status.pack(side='right')
-        wrap=tk.Frame(main,bg=C['bg']); wrap.pack(fill='both',expand=True,padx=(24,12),pady=(0,16)); self.canvas=tk.Canvas(wrap,bg=C['bg'],highlightthickness=0,yscrollincrement=12); scroll=ttk.Scrollbar(wrap,orient='vertical',command=self.canvas.yview); self.canvas.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); self.canvas.pack(side='left',fill='both',expand=True); self.content=tk.Frame(self.canvas,bg=C['bg']); self.content_id=self.canvas.create_window(0,0,anchor='nw',window=self.content); self.canvas.bind('<Configure>',self.resize_content); self.content.bind('<Configure>',self.queue_scrollregion); self.root.bind_all('<MouseWheel>',self.wheel); self.root.bind_all('<Button-4>',self.wheel); self.root.bind_all('<Button-5>',self.wheel)
-        foot=tk.Frame(main,bg=C['bg']); foot.pack(fill='x',padx=28,pady=(0,10)); self.toast=label(foot,'Bereit.',9,muted=True); self.toast.pack(side='left',fill='x',expand=True)
+        wrap=tk.Frame(main,bg=C['bg']); wrap.pack(fill='both',expand=True,padx=(24,12),pady=(0,16)); self.canvas=tk.Canvas(wrap,bg=C['bg'],highlightthickness=0,yscrollincrement=12); self.main_scroll=ttk.Scrollbar(wrap,orient='vertical',command=self.canvas.yview); self.canvas.configure(yscrollcommand=self.main_scroll.set); self.canvas.pack(side='left',fill='both',expand=True); self.content=tk.Frame(self.canvas,bg=C['bg']); self.content_id=self.canvas.create_window(0,0,anchor='nw',window=self.content); self.canvas.bind('<Configure>',self.resize_content); self.content.bind('<Configure>',self.queue_scrollregion); self.root.bind_all('<MouseWheel>',self.wheel); self.root.bind_all('<Button-4>',self.wheel); self.root.bind_all('<Button-5>',self.wheel)
+        self.toast_frame=Card(main);self.toast_frame.configure(width=390); self.toast=label(self.toast_frame.body,'',10,wraplength=350);self.toast.pack(fill='x')
     def resize_content(self,e):
         if int(float(self.canvas.itemcget(self.content_id,'width')))!=e.width:
             self.canvas.itemconfigure(self.content_id,width=e.width)
@@ -249,9 +273,16 @@ class App:
     def update_scrollregion(self):
         self.scroll_job=None
         box=self.canvas.bbox(self.content_id)
-        if box: self.canvas.configure(scrollregion=box)
+        if box:
+            self.canvas.configure(scrollregion=box)
+            needs=box[3]-box[1]>self.canvas.winfo_height()+1
+            if needs and not self.main_scroll.winfo_manager():self.main_scroll.pack(side='right',fill='y',before=self.canvas)
+            elif not needs and self.main_scroll.winfo_manager():self.main_scroll.pack_forget()
     def wheel(self,e):
         if isinstance(e.widget,(tk.Text,ttk.Treeview,ttk.Combobox)): return
+        if str(e.widget).startswith(str(self.nav_canvas)):
+            delta=-int(e.delta/120) if getattr(e,'delta',0) else (-1 if getattr(e,'num',0)==4 else 1)
+            self.nav_canvas.yview_scroll(delta*3,'units');return 'break'
         if str(e.widget).startswith(str(self.content)) or e.widget==self.canvas:
             if getattr(e,'delta',0):
                 delta=-e.delta/120
@@ -262,10 +293,28 @@ class App:
     def flush_wheel(self):
         self.wheel_job=None; steps=int(self.wheel_delta); self.wheel_delta-=steps
         if steps: self.canvas.yview_scroll(steps,'units')
-    def announce(self,text): self.toast.config(text=str(text))
+    def announce(self,text):
+        self.toast.config(text=str(text));self.toast_frame.place(relx=1,rely=1,x=-24,y=-18,anchor='se',width=min(390,max(220,self.content.winfo_width()-24)));tk.Misc.tkraise(self.toast_frame)
+        if self.toast_job is not None:self.root.after_cancel(self.toast_job)
+        self.toast_job=self.root.after(3600,self.hide_toast)
+    def hide_toast(self):
+        self.toast_job=None
+        if self.toast_frame.winfo_exists():self.toast_frame.place_forget()
     LOBBY_PAGES=('overview','pairs','live','stats','grave')
     def lobby_active(self):return bool(self.server or self.remote)
     def lobby_ready(self):return self.lobby_active() and (not self.remote or self.remote_connected) and core.lobby_ready(self.s)
+    def reveal_nav(self,button):
+        if not button.winfo_ismapped():return
+        total=max(1,self.nav_frame.winfo_height());height=self.nav_canvas.winfo_height();y=button.winfo_rooty()-self.nav_frame.winfo_rooty();top=self.nav_canvas.canvasy(0)
+        if y<top:self.nav_canvas.yview_moveto(y/total)
+        elif y+button.winfo_height()>top+height:self.nav_canvas.yview_moveto((y+button.winfo_height()-height)/total)
+    def resize_nav(self,e=None):
+        box=self.nav_canvas.bbox(self.nav_window)
+        if not box:return
+        self.nav_canvas.configure(scrollregion=box)
+        needs=box[3]-box[1]>self.nav_canvas.winfo_height()+1
+        if needs and not self.nav_scroll.winfo_manager():self.nav_scroll.pack(side='right',fill='y',before=self.nav_canvas)
+        elif not needs and self.nav_scroll.winfo_manager():self.nav_scroll.pack_forget()
     def refresh_navigation(self):
         if self.lobby_active():
             if not self.lobby_group.winfo_manager():self.lobby_group.pack(fill='x',padx=6,pady=(3,8),after=self.buttons['lobby'])
@@ -293,7 +342,7 @@ class App:
         self.head_status.config(text=f'{"TEST · " if self.simulation else ""}Run {self.s["run"]}  ·  {self.local_name}' if self.lobby_active() else self.local_name)
         self.identity.config(text=f'{self.local_name} · Spieler {self.player+1}')
         self.play_button.set_enabled(not self.busy)
-        self.connection.config(text='TESTLOBBY · '+('Bot verbunden' if self.bot_connected else 'Bot getrennt') if self.simulation else ('Lobby verbunden' if self.remote_connected else 'Verbindung unterbrochen') if self.remote else 'Lobby aktiv · Host' if self.server else 'Lokale Sitzung')
+        self.connection.config(text='TESTLOBBY · '+('Bot verbunden' if self.bot_connected else 'Bot getrennt') if self.simulation else ('Lobby verbunden' if self.remote_connected else 'Verbindung unterbrochen') if self.remote else 'Lobby aktiv · Host' if self.server else 'Keine aktive Lobby')
     def sync_local_identity(self):
         with core.LOCK:
             if core.STATE['players'][0]!=self.local_name:
@@ -319,7 +368,7 @@ class App:
         a,b=card(self.content,title,sub); a.pack(fill='x',pady=(0,14)); return b
     def actionrow(self,parent,items):
         f=tk.Frame(parent,bg=parent.cget('bg')); f.pack(fill='x',pady=(8,0)); buttons=[]; previous=[None]
-        for t,fn,accent in items: buttons.append(Button(f,t,fn,accent=accent,icon='play' if t=='Pokémon starten' else 'shuffle' if t=='Neuen Seed erstellen' else None))
+        for t,fn,accent in items: buttons.append(Button(f,t,fn,accent=accent,icon='play' if 'starten' in t.lower() else 'shuffle' if 'seed' in t.lower() else 'copy' if 'kopieren' in t.lower() else 'logout' if 'trennen' in t.lower() or 'beenden' in t.lower() else 'plus' if 'eintragen' in t.lower() else 'check' if 'speichern' in t.lower() else None))
         def layout(e=None):
             width=f.winfo_width(); wanted=[int(button.cget('width')) for button in buttons]; positions=[]; x=0; row=0; col=0
             for i,w in enumerate(wanted):
@@ -438,13 +487,44 @@ class App:
         if self.page=='live' and hasattr(self,'live_label') and self.live_label.winfo_exists():self.live_label.config(text=self.live_status)
 
     def build_lobby(self):
-        b=self.section('Gemeinsame Lobby','Verwendet dasselbe LAN oder ein privates VPN (z. B. Tailscale). Keine öffentliche Portfreigabe.')
-        self.lobby_label=label(b,getattr(self,'lobby_text','Keine Verbindung eingerichtet.'),10,wraplength=650); self.lobby_label.pack(fill='x',pady=8)
-        if not self.simulation:self.actionrow(b,[('Lobby hosten',self.host,True),('Lobby beitreten',self.join,False),('Trennen',self.disconnect,False)])
-        if self.lobby_active():
-            for i in range(2):label(b,self.s['players'][i]+' · '+('Nicht verbunden' if not self.s['connected'][i] else 'Seed ausstehend' if not self.s['seeded'][i] else 'Spiel aktiv' if self.s['game'][i] else 'Spiel nicht gestartet'),10,muted=True).pack(fill='x',pady=2)
-        if not self.simulation:self.actionrow(b,[('Lobby-Code kopieren',self.copy_code,False)])
-        else:self.actionrow(b,[('Simulator öffnen',lambda:self.switch_settings('developer'),True)])
+        if not self.lobby_active():
+            b=self.section('Gemeinsame Lobby','Erstelle eine Lobby oder tritt deinem Partner bei.')
+            for title,fn,accent,ic in [('Lobby hosten',self.host,True,'plus'),('Lobby beitreten',self.join,False,'users')]:
+                Button(b,title,fn,accent=accent,icon=ic).pack(fill='x',pady=4)
+            return
+        header=tk.Frame(self.content,bg=C['bg']);header.pack(fill='x',pady=(0,12));label(header,'Deine Lobby',13,bold=True).pack(side='left');status=label(header,'● Aktiv' if not self.remote or self.remote_connected else '● Verbindung unterbrochen',11,bold=True);status.config(fg=C['green'] if not self.remote or self.remote_connected else C['warn']);status.pack(side='right')
+        area=tk.Frame(self.content,bg=C['bg']);area.pack(fill='x');players=tk.Frame(area,bg=C['bg']);details=tk.Frame(area,bg=C['bg']);last=[None];player_cards=[]
+        for i in range(2):
+            a,b=card(players);player_cards.append(a);icon=tk.Canvas(b,width=34,height=34,bg=C['card'],highlightthickness=0);icon.pack(anchor='w',pady=(0,8));design.draw_icon(icon,'bot' if self.simulation and i==1 else 'user',2,2,C['muted'],30)
+            label(b,self.s['players'][i],14,bold=True,wraplength=260).pack(fill='x',pady=(0,4));label(b,f'Spieler {i+1} · '+('Host' if i==0 else 'Gast'),10,muted=True).pack(fill='x',pady=(0,10))
+            connected=self.s['connected'][i] and (not self.remote or self.remote_connected);game=connected and self.s['game'][i]
+            for text,on in [('Verbunden' if connected else 'Nicht verbunden',connected),('Spiel gestartet' if game else 'Spiel nicht gestartet',game),('Seed bereit' if self.s['seeded'][i] else 'Seed ausstehend',self.s['seeded'][i])]:
+                t=label(b,'●  '+text,10);t.config(fg=C['green'] if on else C['muted']);t.pack(fill='x',pady=3)
+        a,b=card(details,'Verbindungsdaten');a.pack(fill='x',pady=(0,10))
+        from urllib.parse import urlsplit
+        if self.server:
+            ips=['127.0.0.1'] if self.simulation else getattr(self,'host_ips',[]) or ['127.0.0.1'];port=str(self.server.server_port);code=self.server.token
+        else:
+            url,code=self.remote;parsed=urlsplit(url);ips=[parsed.hostname or ''];port=str(parsed.port or 8765)
+        for title,values in [('Host-IP',ips),('Port',[port]),('Lobby-Code',[code])]:
+            row=tk.Frame(b,bg=C['raised']);row.pack(fill='x',pady=(7,4));left=tk.Frame(row,bg=C['raised']);left.pack(side='left',fill='x',expand=True,padx=(12,8),pady=8);label(left,title,9,muted=True).pack(fill='x');var=tk.StringVar(value=getattr(self,'selected_host_ip','') if title=='Host-IP' and getattr(self,'selected_host_ip','') in values else values[0])
+            if len(values)>1:
+                combo=ttk.Combobox(left,textvariable=var,values=values,state='readonly',width=12);combo.pack(fill='x',pady=(4,0));combo.bind('<<ComboboxSelected>>',lambda e,v=var:setattr(self,'selected_host_ip',v.get()))
+            else:label(left,values[0],11,bold=True,wraplength=210).pack(fill='x',pady=(4,0))
+            copy_button=Button(row,'Kopieren',lambda v=var,t=title:self.copy_value(v.get(),t),icon='copy');copy_button.base=C['card'];copy_button.pack(side='right',padx=8,pady=8)
+        if self.simulation:Button(b,'Simulator öffnen',lambda:self.switch_settings('developer'),accent=True,icon='bot').pack(fill='x',pady=(12,0))
+        leave=Button(b,'Lobby schließen' if self.server else 'Lobby verlassen',self.disconnect,icon='logout');leave.base=C['soft'];leave.fg_override=C['danger'];leave.pack(fill='x',pady=(12,0))
+        def layout(e=None):
+            wide=area.winfo_width()>=780; side_by_side=area.winfo_width()>=960
+            if last[0]==(wide,side_by_side):return
+            last[0]=(wide,side_by_side);players.grid_forget();details.grid_forget();area.columnconfigure(0,weight=1);area.columnconfigure(1,weight=1 if wide else 0)
+            for i,a in enumerate(player_cards):
+                a.grid_forget();a.grid(row=0 if side_by_side else i,column=i if side_by_side else 0,sticky='nsew',padx=(0,8 if side_by_side and i==0 else 0),pady=(0,10))
+            players.columnconfigure(0,weight=1);players.columnconfigure(1,weight=1 if side_by_side else 0)
+            players.grid(row=0,column=0,sticky='nsew',padx=(0,12 if wide else 0));details.grid(row=0 if wide else 1,column=1 if wide else 0,sticky='nsew')
+        area.bind('<Configure>',layout);layout()
+    def copy_value(self,value,title):
+        self.root.clipboard_clear();self.root.clipboard_append(value);self.announce(title+' kopiert.')
     def build_randomizer(self):
         b=self.section('Neuen Seed generieren')
         self.job_status=label(b,getattr(self,'job_text','Bereit.'),10,muted=True,wraplength=650); self.job_status.pack(fill='x',pady=(3,6)); self.job_bar=ttk.Progressbar(b,maximum=100,value=getattr(self,'job_pct',0)); self.job_bar.pack(fill='x'); self.gen_button=Button(b,'Neuen Seed erstellen',self.generate,accent=True); self.gen_button.pack(fill='x',pady=(12,5)); self.gen_button.set_enabled(not self.busy)
@@ -711,17 +791,24 @@ class App:
             self.lobby_group_label.pack(fill='x',padx=12,pady=(6,2),before=self.buttons['overview']);self.brand_icon.pack(side='left',padx=(3,6),before=self.toggle); self.brand.pack(side='left',before=self.toggle); self.version_label.pack(fill='x',padx=20,pady=(0,10),before=self.play_button); self.identity.pack(fill='x',padx=16,pady=(0,14),before=self.play_button); self.connection.pack(fill='x',pady=(0,3),before=self.update_button); self.update_status.pack(fill='x',pady=(3,5),before=self.update_button)
         if save:self.persist_geometry()
     def set_theme(self,name):
-        if name not in design.THEMES or self.busy or self.net_busy or getattr(self,'detect_busy',False) or self.update_check_busy:return
+        if name not in design.THEMES or self.busy or self.net_busy or getattr(self,'detect_busy',False):return
         self.appearance['theme']=name; self.persist_geometry(); C.clear(); C.update(design.palette(name)); self.root.configure(bg=C['bg']); self.apply_styles(); page=self.page
-        for key in ('scroll_job','wheel_job'):
+        for key in ('scroll_job','wheel_job','toast_job'):
             job=getattr(self,key,None)
             if job is not None:self.root.after_cancel(job); setattr(self,key,None)
-        update_text=self.update_status.cget('text'); update_button=self.update_button.label
+        update_text=self.update_status.cget('text'); update_button=self.update_button.label; update_enabled=self.update_button.enabled
         for w in self.root.winfo_children():w.destroy()
-        self.buttons={}; self.page=None; self.shell(); self.show(page); self.update_ui(update_text,update_button); self.announce('Design gespeichert.')
+        self.buttons={}; self.page=None; self.shell(); self.show(page); self.update_ui(update_text,update_button,update_enabled); self.announce('Design gespeichert.')
     def build_settings(self):
         tabs=tk.Frame(self.content,bg=C['bg']);tabs.pack(fill='x',pady=(0,12))
-        for key,title in [('general','Allgemein'),('appearance','Design'),('paths','Pfade'),('windows','Windows'),('developer','Entwickler')]:Button(tabs,title,lambda k=key:self.switch_settings(k),accent=self.settings_tab==key).pack(side='left',fill='x',expand=True,padx=(0,4))
+        keys=[('general','Allgemein'),('appearance','Design'),('paths','Pfade'),('windows','Windows'),('developer','Entwickler')];buttons=[Button(tabs,title,lambda k=key:self.switch_settings(k),accent=self.settings_tab==key) for key,title in keys];old=[0]
+        def layout(e=None):
+            cols=min(5,max(1,tabs.winfo_width()//125))
+            if cols==old[0]:return
+            old[0]=cols
+            for j in range(5):tabs.columnconfigure(j,weight=int(j<cols),uniform='tabs' if j<cols else '')
+            for j,button in enumerate(buttons):button.grid(row=j//cols,column=j%cols,sticky='ew',padx=3,pady=3)
+        tabs.bind('<Configure>',layout);layout()
         if self.settings_tab=='general':self.build_general();return
         if self.settings_tab=='developer':self.build_developer();return
         if self.settings_tab=='paths':self.build_paths();return
@@ -827,6 +914,10 @@ class App:
         if ready and n['run_token']==prev['run_token']:
             known={x['area'] for x in prev['pairs'] if core.visible_pair(x,True)}; new=[x['area'] for x in n['pairs'] if core.visible_pair(x,True) and x['area'] not in known]
             if new: self.root.bell(); self.announce('Soul Link verloren: '+', '.join(new))
+            else:
+                old_links={x['area'] for x in prev['pairs'] if core.visible_pair(x,False)}
+                new_links=[x['area'] for x in n['pairs'] if core.visible_pair(x,False) and x['area'] not in old_links]
+                if new_links:self.announce('Neuer Soul Link: '+', '.join(new_links))
     def poll(self):
         if self.pending_seed and self.remote and not self.net_busy and not self.busy:
             self.retry_seed()
@@ -837,13 +928,13 @@ class App:
                 if self.remote!=remote:return
                 recovered=not self.remote_connected;self.remote_connected=True
                 if n!=self.s:self.accept(n)
-                if recovered and self.page in self.LOBBY_PAGES:self.show(self.page)
+                if recovered and self.page in (*self.LOBBY_PAGES,'lobby'):self.show(self.page)
                 self.connection.config(text='Lobby verbunden')
                 if self.s['players'][1]!=self.local_name:self.act('name',value=self.local_name)
             def fail(e):
                 self.net_busy=False;was_connected=self.remote_connected;self.remote_connected=False;self.live_signature=None;self.live_sample=None
                 self.connection.config(text='Verbindung unterbrochen')
-                if was_connected and self.page in self.LOBBY_PAGES:self.show(self.page)
+                if was_connected and self.page in (*self.LOBBY_PAGES,'lobby'):self.show(self.page)
             op=dict(kind='presence',protocol=44,run_token=self.s['run_token'],connected=True,game=self.game_active)
             self.worker(lambda:self.request(remote,op),ok,fail)
         elif not self.remote and not self.busy:
@@ -1018,7 +1109,7 @@ class App:
             self.server=core.Server(('0.0.0.0',8765),core.Handler); self.server.token=secrets.token_urlsafe(18);self.game_active=False;self.reader=live.Reader();self.live_sample=None;self.live_signature=None
             with core.LOCK:
                 n=core.new_lobby(core.STATE,self.local_name);n['connected'][0]=True;self.commit_host_state(n);self.s=copy.deepcopy(n)
-            threading.Thread(target=self.server.serve_forever,daemon=True).start(); self.player=0; ips=socket.gethostbyname_ex(socket.gethostname())[2]; self.lobby_text='Host-IP: '+', '.join(ips)+'\nPort 8765\nLobby-Code: '+self.server.token; self.copy_code(); self.show('lobby')
+            threading.Thread(target=self.server.serve_forever,daemon=True).start(); self.player=0; ips=socket.gethostbyname_ex(socket.gethostname())[2]; self.host_ips=list(dict.fromkeys(ip for ip in ips if not ip.startswith('127.'))); self.lobby_text='Host-IP: '+', '.join(ips)+'\nPort 8765\nLobby-Code: '+self.server.token; self.show('lobby')
         except Exception as e:
             if self.server:self.server.server_close(); self.server=None
             self.error('Lobby',e)
@@ -1054,21 +1145,26 @@ class App:
             self.remote=None; self.s=copy.deepcopy(core.STATE)
         self.remote_connected=False;self.game_active=False
         self.player=0;self.sync_local_identity();self.reader=live.Reader();self.live_signature=None;self.live_sample=None; self.lobby_text='Keine Verbindung eingerichtet.'; self.show('lobby')
-    def update_ui(self,text,button='Update suchen',enabled=True):
-        self.update_status.config(text=text); self.update_button.label=button; self.update_button.set_enabled(enabled)
-        if getattr(self,'update_dialog',None) is not None: self.update_dialog_status.config(text=text)
+    def update_ui(self,text,button='Updaten',enabled=False):
+        self.update_status.config(text=text,fg=C['green'] if text.endswith('Aktuell') else C['text'] if enabled else C['muted']);self.update_button.label=button;self.update_button.set_enabled(enabled)
+        if getattr(self,'update_dialog',None) is not None:self.update_dialog_status.config(text=text)
+    def update_tick(self):
+        self.update_timer=self.root.after(10000,self.update_tick)
+        self.check_update()
     def check_update(self):
-        if self.update_busy or self.update_check_busy: return
+        if localdata.PREVIEW or self.update_busy or self.update_check_busy:return
         self.update_check_busy=True
         def ok(m):
-            self.update_check_busy=False
-            self.update_ui('V'+m['version']+' verfügbar' if m else 'V'+VERSION+' · Aktuell','Update installieren' if m else 'Update suchen')
+            self.update_check_busy=False;self.update_available=m
+            self.update_ui('V'+m['version']+' · Update verfügbar' if m else 'V'+VERSION+' · Aktuell','Jetzt updaten' if m else 'Updaten',bool(m))
         def fail(e):
-            self.update_check_busy=False; self.update_ui('Update-Server nicht erreichbar','Update suchen')
+            self.update_check_busy=False
+            self.update_ui('Update-Server nicht erreichbar','Jetzt updaten' if self.update_available else 'Updaten',bool(self.update_available))
         self.worker(updater.check,ok,fail)
     def install_update(self):
         if localdata.PREVIEW:return
-        if self.update_busy or self.update_check_busy: return
+        if self.update_busy or not self.update_available:return
+        if self.update_check_busy:return self.announce('Update-Prüfung läuft gerade.')
         if self.busy or getattr(self,'detect_busy',False): return self.announce('Bitte laufenden Randomizer-Vorgang abschließen.')
         if self.server or self.remote or self.net_busy: return self.announce('Bitte Lobby vor dem Update trennen.')
         self.capture_draft()
@@ -1087,10 +1183,10 @@ class App:
         if getattr(self,'update_dialog',None) is not None:
             self.update_dialog.grab_release(); self.update_dialog.destroy(); self.update_dialog=None
     def update_failed(self,e):
-        self.dismiss_update_dialog(); self.update_busy=False; self.busy=False; self.update_ui('Update fehlgeschlagen','Erneut versuchen'); self.error('Update',e)
+        self.dismiss_update_dialog(); self.update_busy=False; self.busy=False; self.update_ui('Update fehlgeschlagen','Jetzt updaten',bool(self.update_available)); self.error('Update',e)
     def update_downloaded(self,work):
         if work is None:
-            self.dismiss_update_dialog(); self.update_busy=False; self.busy=False; self.update_ui('V'+VERSION+' · Aktuell'); self.announce('Keine neuere Version verfügbar.'); return
+            self.dismiss_update_dialog(); self.update_busy=False; self.busy=False; self.update_available=None;self.update_ui('V'+VERSION+' · Aktuell'); self.announce('Keine neuere Version verfügbar.'); return
         try:
             self.persist_geometry(); updater.start_helper(work)
         except Exception as e:
