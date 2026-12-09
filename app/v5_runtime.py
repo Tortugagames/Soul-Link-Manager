@@ -1,0 +1,117 @@
+"""V5 lobby lifecycle adapter. Stores session selection outside the program.
+
+An update is a temporary disconnect, not a deletion. Resume requests are
+persistent until a connection succeeds or the user explicitly cancels.
+"""
+from pathlib import Path
+import copy
+import threading
+import core
+from lobbies import LobbyStore, checked_id, _write, _read
+from lobby_session import LobbySession, LobbyHTTPServer, LobbyClient, TERMINAL
+from game_profiles import GameProfiles
+from seed_participant import SeedParticipant
+
+
+class Runtime:
+    def __init__(self, data_root, *, profiles=None):
+        self.root = Path(data_root) / "lobbies"
+        self.store = LobbyStore(self.root)
+        self.profiles = profiles or GameProfiles(self.root)
+        self.participant = SeedParticipant(self.profiles)
+        self.resume_path = self.root / "resume-after-update.json"
+        self.server = None
+        self.session = None
+        self.client = None
+        self.thread = None
+
+    def record(self, lobby_id):
+        return self.store.load(lobby_id)
+
+    def list(self):
+        return self.store.list()
+
+    def create(self, name, player):
+        state = core.fresh()
+        state["players"][0] = player
+        return self.store.create(name, state)
+
+    def remember_resume(self, lobby_id):
+        row = self.record(lobby_id)
+        _write(self.resume_path, dict(id=row["id"], role=row["role"]))
+
+    def resume_request(self):
+        if not self.resume_path.exists():
+            return None
+        row = _read(self.resume_path)
+        lobby_id = checked_id(row["id"])
+        current = self.record(lobby_id)
+        if current["role"] != row["role"]:
+            raise ValueError("Gespeicherte Wiederverbindung passt nicht zur Lobby.")
+        return current
+
+    def clear_resume(self, lobby_id=None):
+        if not self.resume_path.exists():
+            return
+        if lobby_id is None or _read(self.resume_path).get("id") == lobby_id:
+            self.resume_path.unlink(missing_ok=True)
+
+    def host(self, lobby_id, player, address=("0.0.0.0", 8765)):
+        if self.server or self.client:
+            raise ValueError("Bereits mit einer Lobby verbunden.")
+        session = LobbySession(self.store, lobby_id)
+        server = LobbyHTTPServer(address, session)
+        server.token = session.record["invite"]  # presentation only
+        try:
+            session.presence(0, True)
+            state = session.state
+            if state["players"][0] != player:
+                session.action(0, dict(kind="name", value=player,
+                    rev=state["rev"], run_token=state["run_token"]))
+            thread = threading.Thread(target=server.serve_forever,
+                kwargs={"poll_interval": .1}, daemon=True)
+            thread.start()
+        except BaseException:
+            server.server_close()
+            raise
+        self.server, self.session, self.thread = server, session, thread
+        return session.envelope()
+
+    def join(self, endpoint, player, *, invite=None, lobby_id=None):
+        if self.server or self.client:
+            raise ValueError("Bereits mit einer Lobby verbunden.")
+        client = LobbyClient(self.store, endpoint)
+        value = client.connect(player, invite=invite, lobby_id=lobby_id)
+        self.client = client
+        return value
+
+    def close(self):
+        """Close transport only; never clear a run or switch any game files."""
+        if self.session and not self.session.deleted:
+            self.session.presence(0, False)
+            self.session.presence(1, False)
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
+            self.thread.join(2)
+        if self.client:
+            try:
+                self.client.heartbeat(connected=False)
+            except (OSError, ValueError):
+                # Host timeout handles a lost final heartbeat.
+                pass
+        self.server = self.session = self.client = self.thread = None
+
+    def pending(self, envelope):
+        job = (envelope or {}).get("seed_job")
+        return bool(job and job["phase"] not in TERMINAL)
+
+    def delete(self, lobby_id):
+        if self.session and self.session.record["id"] == lobby_id:
+            self.session.delete()
+        else:
+            row = self.record(lobby_id)
+            if self.pending(row):
+                raise ValueError("Seed-Auftrag zuerst sicher abschließen.")
+            self.store.delete(lobby_id)
+        self.clear_resume(lobby_id)
