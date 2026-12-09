@@ -1,4 +1,10 @@
-# Soul Link Manager 4.5.3 – Lobby-Status
+# Soul Link Manager 4.5.4 – Update-Stabilität
+
+## Neu in 4.5.4
+
+- Update-Downloads mit eindeutigen URL-Abfragen gegen veraltete CDN-Zwischenspeicherung. Bei Prüfsummenabweichungen bis zu drei Abrufe pro Datei; weiterhin keine Installation ungeprüfter Dateien.
+- Alle Änderungen aus 4.5.3 bleiben erhalten.
+
 
 ## Neu in 4.5.3
 

@@ -36,6 +36,32 @@ class UpdateTests(unittest.TestCase):
         self.files['manager.py']=b'corrupt'
         with self.assertRaises(ValueError):updater.stage(self.manifest,self.root,self.get)
         self.assertEqual((self.app/'manager.py').read_text(),'# old\n'); self.assertEqual(list(self.root.glob('.slm-update-*')),[])
+    def test_retry_cached_file(self):
+        attempts=[]
+        def get(url,limit):
+            if url.endswith('/manager.py'):
+                attempts.append(url)
+                if len(attempts)<3:return b'# old cached revision\n'
+            return self.get(url,limit)
+        with patch.object(updater.time,'sleep'):
+            work=updater.stage(self.manifest,self.root,get)
+        self.assertEqual(len(attempts),3)
+        self.assertEqual((work/'new_app'/'manager.py').read_bytes(),self.files['manager.py'])
+    def test_cache_busting_fetch(self):
+        urls=[]
+        class Response:
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def geturl(self):return urls[-1]
+            def read(self,n):return b'abc'
+        def request(req,timeout):
+            urls.append(req.full_url)
+            self.assertIn('no-cache',req.get_header('Cache-control'))
+            return Response()
+        with patch.object(updater.urllib.request,'urlopen',side_effect=request):
+            self.assertEqual(updater.fetch(updater.base_url()+'update.json'),b'abc')
+            self.assertEqual(updater.fetch(updater.base_url()+'update.json'),b'abc')
+        self.assertNotEqual(urls[0],urls[1]);self.assertTrue(all('?slm=' in u for u in urls))
     def test_forbid_private_and_traversal(self):
         for n in ('../config.json','config.json','config.py','nested/manager.py'):
             m=copy.deepcopy(self.manifest); m['files'][n]='0'*64

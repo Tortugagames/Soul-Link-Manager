@@ -1,7 +1,7 @@
 """Public GitHub version manifest. Download and verify code only, then restart.
 No configs, saves, ROMs, cheats or statistics are included in the update.
 """
-import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
+import hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from version import VERSION, REPOSITORY, BRANCH
 ROOT=Path(__file__).resolve().parent.parent
@@ -18,7 +18,9 @@ def base_url(repo=REPOSITORY,branch=BRANCH):
     return f'https://raw.githubusercontent.com/{repo}/{branch}/'
 
 def fetch(url, limit=MAX_FILE):
-    req=urllib.request.Request(url,headers={'User-Agent':'SoulLinkManager-Updater','Cache-Control':'no-cache'})
+    # A unique query avoids independently cached manifest and program revisions.
+    url += ('&' if '?' in url else '?') + 'slm=' + secrets.token_hex(8)
+    req=urllib.request.Request(url,headers={'User-Agent':'SoulLinkManager-Updater','Cache-Control':'no-cache, no-store, max-age=0','Pragma':'no-cache'})
     with urllib.request.urlopen(req,timeout=12) as r:
         if not r.geturl().startswith('https://raw.githubusercontent.com/'): raise ValueError('Unerwartete Downloadadresse.')
         b=r.read(limit+1)
@@ -49,8 +51,15 @@ def stage(manifest, root=ROOT, get=fetch, base=None):
     try:
         total=0
         for name,digest in manifest['files'].items():
-            b=get(base+'app/'+name,MAX_FILE); total+=len(b)
-            if total>MAX_TOTAL or hashlib.sha256(b).hexdigest()!=digest: raise ValueError(f'Update-Datei beschädigt: {name}')
+            # During a publication the CDN may briefly return an older file.
+            # Never install it: retry with a fresh request and check the same digest.
+            for attempt in range(3):
+                b=get(base+'app/'+name,MAX_FILE)
+                if hashlib.sha256(b).hexdigest()==digest:break
+                if attempt<2:time.sleep(.25*(attempt+1))
+            else:raise ValueError(f'Update-Datei stimmt nicht mit der Prüfsumme überein: {name}. Bitte erneut versuchen.')
+            total+=len(b)
+            if total>MAX_TOTAL:raise ValueError('Update ist zu groß.')
             compile(b,name,'exec'); (app/name).write_bytes(b)
         if not re.search(r'^VERSION\s*=\s*[\'\"]'+re.escape(manifest['version'])+r'[\'\"]\s*$',(app/'version.py').read_text(encoding='utf-8'),re.M): raise ValueError('Versionsnummer stimmt nicht überein.')
         (app/'_installed_manifest.json').write_text(json.dumps(manifest),encoding='utf-8')
