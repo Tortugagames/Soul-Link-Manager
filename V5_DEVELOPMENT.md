@@ -32,3 +32,7 @@ Box inventory follows last valid in-game save, not arbitrary memory reads. The h
 ## Additional mandatory update acceptance gate
 - An active host/guest lobby survives an application update or updater rollback. Only code is swapped; local lobby, membership, run token, graveyard, profile and seed journals are outside app/. Resume marker survives process exit. On launch rejoin the same ID and rebuild fresh live state; never reset the run. Block update during incomplete seed transactions or running file operations. A short transport interruption during process restart is expected.
 - Runtime lifecycle adapter and program-swap/restart regression tests added; wire the actual updater and Tk startup to this adapter before release.
+
+## UI integration candidate
+- Main lobby list/host/join/resume/delete, live snapshot gate, seed participant and updater resume hooks wired into Tk. Version 5.0.0 and complete manifest exist only on development branch. Must verify full Windows regression suite and actual UI/real Azahar before release.
+- Remaining: replace legacy simulator with persistent V5 simulator; harden state reconciliation, UI update smoke tests and offline deletion behavior; verify actual two-PC game/seed/update flow.

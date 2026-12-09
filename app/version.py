@@ -1,3 +1,3 @@
-VERSION = '4.6.3'
+VERSION = '5.0.0'
 REPOSITORY = 'Tortugagames/Soul-Link-Manager'
 BRANCH = 'main'

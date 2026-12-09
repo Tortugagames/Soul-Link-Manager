@@ -1,15 +1,22 @@
 {
-  "version": "4.6.3",
+  "version": "5.0.0",
   "files": {
-    "manager.py": "31d89d914fab9d921a9b71e7ea66800efe9bed7b4fa2afd5771837730f35a858",
+    "manager.py": "8e65ae4c48c51b46f11b63a5eb7dede214994f6326ed9ab1b9aa8ec8a590021e",
     "core.py": "93efdce727dd0b0f29db401bcd6e6a848ab118b7dd0ee8cdc09ecc1a2a422a47",
     "engine.py": "f3c97cb02c3a38b7acf5f1ef7af179aa11e40638cd232ac28d00186bc128746a",
     "startsave.py": "c7c02936018f837714ec131c5dc972e671df6bdad19f7f989f11c60750df778c",
     "localdata.py": "048aca171dec011f5143ba4cc0e1fd9794e5adc39907895bc1eac98924006354",
-    "updater.py": "09ad5d73893eecf7e89c77e7d39a1002e55307174ae9b5e78370e25c5d16d7da",
-    "version.py": "b1bed3182534914498028c50cb038b828bdedd0c6419ad369a64d5f037317af6",
+    "updater.py": "30ec516590fc0b676bf1087be26b8be13a556156f447554c2817e68afdb4a0e9",
+    "version.py": "5a8e01c79e88c87ac378d2392498eb3e4683a3758368c5c8918ae5538938ded5",
     "desktop.py": "faff4da5be9d5aea780d97b8fe58db814fa8d32b4be2aba3c4e5db7a53191ee8",
     "design.py": "601cbb3d103a52625e905c26bbada3d7560af5d95a08f435906c3026ee7728a6",
-    "live.py": "2e4fca131648cc562dcf7fe777309481c8aeea9fc3fb1f1b25bf80c41f9705ec"
+    "live.py": "2e4fca131648cc562dcf7fe777309481c8aeea9fc3fb1f1b25bf80c41f9705ec",
+    "lobbies.py": "1b5e53d9e8baa68537bed23297b1cad677a1009dc16af2bf4be89f8cba1e4e45",
+    "lobby_session.py": "97312485755d2746c902784e350d0631f334fc5a3a4dab799c5b187bad5fade4",
+    "game_profiles.py": "e80b9ac38a78cb29353acc3b5a09195c56236fbf524432d6a23a53b37e8292f6",
+    "seed_transaction.py": "06090284293e34d1b799194a385ba9bf9990cdb093b746517582bc9355c3efd1",
+    "seed_participant.py": "ffef35d846c078c29ecfca2098cf1b4c06e5e7372769dcdbff57a1792ef588ad",
+    "v5_runtime.py": "4550468e745758bad2cf26d749586312d78024e2975b48a6d2020a38d9f2494c",
+    "v5_ui.py": "59eeb7fb2e8a7be2678a55d0c5a7b2726b32270283a8dacc479a59fbfc8542e5"
   }
 }
