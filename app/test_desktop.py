@@ -161,6 +161,34 @@ class LivePresenceInterfaceTests(unittest.TestCase):
             a=self.fake(cfg={'output':d},seed_failed=False)
             self.assertFalse(manager.App.local_seed_exists(a));p=pathlib.Path(d)/manager.engine.DEST;p.touch();self.assertTrue(manager.App.local_seed_exists(a));a.seed_failed=True;self.assertFalse(manager.App.local_seed_exists(a));a.seed_failed=False;p.unlink();self.assertFalse(manager.App.local_seed_exists(a))
 
+class BotEvolutionInterfaceTests(unittest.TestCase):
+    def fake(self):
+        mon=dict(id='b'*24,species=25,name='Pikachu',location=12,origin='wild')
+        s=core.fresh();s['live'][1]={'mons':[mon]}
+        a=SimpleNamespace(s=s,simulation=True,bot_connected=True,bot_busy=False,bot_generating=False,bot_game_active=True,root=Mock(),server=SimpleNamespace(server_port=1234,token='test'),bot_choice=Mock(),bot_options={'selected':mon['id']},bot_species=Mock(),bot_name=Mock(),bot_area=Mock(),announce=Mock(),worker=Mock())
+        a.bot_choice.get.return_value='selected';a.bot_species.get.return_value='448';a.bot_name.get.return_value='Lucario';a.bot_area.get.return_value='Route 2'
+        return a
+    def test_evolution_uses_explicit_target_not_catch_fields(self):
+        a=self.fake();n=core.migrate(a.s);n['seeded'][1]=True
+        a.request=Mock(side_effect=[n,{**n,'live':[None,{'mons':[dict(n['live'][1]['mons'][0],species=26,name='Raichu')]}]}])
+        with patch.object(manager.DIALOG,'askinteger',return_value=26),patch.object(manager.DIALOG,'askstring',return_value='Raichu'):
+            manager.App.bot_event(a,'evolve')
+        run,done,fail=a.worker.call_args.args;run()
+        payload=a.request.call_args.args[1]['snapshot']['mons'][0]
+        self.assertEqual((payload['id'],payload['species'],payload['name']),('b'*24,26,'Raichu'))
+    def test_evolution_cancel_or_same_species_sends_nothing(self):
+        for target in (None,25):
+            a=self.fake()
+            with patch.object(manager.DIALOG,'askinteger',return_value=target),patch.object(manager.DIALOG,'askstring') as name:
+                manager.App.bot_event(a,'evolve');name.assert_not_called();a.worker.assert_not_called();self.assertFalse(a.bot_busy)
+    def test_picker_keeps_identity_after_evolution(self):
+        a=self.fake();a.page='settings';a.settings_tab='developer';a.bot_picker=Mock()
+        a.s['live'][1]['mons'].insert(0,dict(id='a'*24,species=1,name='Bisasam',location=14,origin='wild'))
+        a.s['live'][1]['mons'][1].update(species=26,name='Raichu')
+        manager.App.refresh_bot_controls(a)
+        key=a.bot_choice.set.call_args.args[0]
+        self.assertEqual(a.bot_options[key],'b'*24);self.assertIn('Raichu',key)
+
 class BotFeedbackTests(unittest.TestCase):
     def fake(self,**kwargs):
         s=core.fresh();s['seeded']=[True,True]

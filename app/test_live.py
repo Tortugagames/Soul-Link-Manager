@@ -114,10 +114,16 @@ class SimulatorTests(unittest.TestCase):
                 with core.LOCK:srv.commit_state(snap(srv.get_state(),0,sample()))
                 n=event('catch',species=448,name='Lucario',area='Route 2');ident=n['pairs'][0]['ids'][1];self.assertEqual(n['pairs'][0]['status'],'Team')
                 n=event('level',ident=ident);self.assertEqual(n['live'][1]['mons'][0]['level'],6)
-                n=event('evolve',ident=ident,species=25,name='Pikachu');self.assertEqual(n['pairs'][0]['mons'][1],'Pikachu')
+                n=event('evolve',ident=ident,species=25,name='Pikachu')
+                self.assertEqual(n['pairs'][0]['mons'][1],'Pikachu');self.assertEqual(n['pairs'][0]['ids'][1],ident)
+                self.assertEqual((n['live'][1]['mons'][0]['species'],n['live'][1]['mons'][0]['name'],n['live'][1]['mons'][0]['id']),(25,'Pikachu',ident))
+                self.assertEqual(n['observations'][1][ident]['species'],25);self.assertEqual(len(n['pairs']),1)
+                self.assertTrue(core.visible_pair(n['pairs'][0]));self.assertEqual(n['pairs'][0]['area'],'Route 2')
                 n=event('move',ident=ident);self.assertEqual(n['pairs'][0]['status'],'Box');n=event('move',ident=ident);self.assertEqual(n['pairs'][0]['status'],'Team')
                 self.assertEqual(event('badge')['badges'][1],1)
                 n=event('ko',ident=ident);self.assertEqual(n['pairs'][0]['death_player'],1);self.assertEqual(n['pairs'][0]['status'],'Tot')
+                self.assertTrue(core.visible_pair(n['pairs'][0],True));self.assertFalse(core.visible_pair(n['pairs'][0]))
+                self.assertEqual(n['pairs'][0]['mons'][1],'Pikachu');self.assertEqual(n['observations'][1][ident]['species'],25);self.assertEqual(n['pairs'][0]['ids'][1],ident)
                 with core.LOCK:srv.commit_state(op(srv.get_state(),'seed',0,run_token=n['run_token']))
                 self.assertEqual(event('seed')['run'],2);self.assertEqual(srv.get_state()['pairs'],[])
                 self.assertEqual(core.STATE,original);self.assertEqual(core.DATA.read_bytes(),before)
@@ -127,6 +133,11 @@ class SimulatorTests(unittest.TestCase):
         for kw in [dict(species=0,name='A',area='Route 2'),dict(species=25,name='',area='Route 2'),dict(species=25,name='A',area='unbekannt')]:
             with self.assertRaises(ValueError):core.bot_operation(s,'catch',**kw)
         with self.assertRaises(ValueError):core.bot_operation(s,'ko',ident='a'*24)
+    def test_bot_evolution_rejects_unchanged_species(self):
+        s=started();s=core.apply(s,core.bot_operation(s,'catch',species=25,name='Pikachu',area='Route 2'))
+        ident=s['live'][1]['mons'][0]['id'];before=copy.deepcopy(s)
+        with self.assertRaisesRegex(ValueError,'andere Pokémon-ID'):core.bot_operation(s,'evolve',ident=ident,species=25,name='Pikachu')
+        self.assertEqual(s,before)
     def test_role_from_http_not_client(self):
         s=core.fresh();srv=core.Server(('127.0.0.1',0),core.Handler);srv.token='test';srv.memory_state=s
         threading.Thread(target=srv.serve_forever,daemon=True).start()

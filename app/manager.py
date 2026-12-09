@@ -1292,7 +1292,7 @@ class App:
         self.actionrow(b,[('Bot trennen' if self.bot_connected else 'Bot verbinden',self.toggle_bot,True),('Testlobby beenden',self.stop_simulation,False),('Host-Runwechsel simulieren',self.simulate_host_seed,False)])
         Button(b,'Echten neuen Seed erstellen',self.reset,accent=True,icon='shuffle').pack(fill='x',pady=(4,4))
         self.actionrow(b,[('Bot-Spiel schließen' if self.bot_game_active else 'Bot-Spiel starten',self.toggle_bot_game,False),('Bot-Seed abschließen' if self.bot_generating else 'Bot-Seed-Erstellung simulieren',self.finish_bot_seed if self.bot_generating else self.begin_bot_seed,False)])
-        b=self.section('Bot-Spielereignisse','Ereignisse werden als echte Lobby-HTTP-Anfragen gesendet. Fanggebiet und Pokémon-ID gelten für einen neuen Fang; bei anderen Aktionen ein vorhandenes Pokémon auswählen.')
+        b=self.section('Bot-Spielereignisse','Ereignisse werden als echte Lobby-HTTP-Anfragen gesendet. Fanggebiet, Pokémon-ID und Name gelten für neue Fänge. Für eine Entwicklung ein vorhandenes Pokémon auswählen; die neue Entwicklungsstufe wird separat abgefragt.')
         if not hasattr(self,'bot_area'):self.bot_area=tk.StringVar(value='Route 2');self.bot_species=tk.StringVar(value='448');self.bot_name=tk.StringVar(value='Lucario');self.bot_choice=tk.StringVar()
         for title,var,options in [('Fanggebiet',self.bot_area,list(dict.fromkeys([*live.GIFT_AREAS,*live.LOCATIONS.values()]))),('Pokémon-ID (1–721)',self.bot_species,None),('Pokémonname',self.bot_name,None)]:
             label(b,title,10,muted=True).pack(fill='x',pady=(5,2))
@@ -1305,10 +1305,12 @@ class App:
     def refresh_bot_controls(self):
         if self.page!='settings' or self.settings_tab!='developer' or not self.simulation:return
         mons=(self.s['live'][1] or {}).get('mons',[])
+        selected_id=getattr(self,'bot_options',{}).get(self.bot_choice.get()) if hasattr(self,'bot_choice') else None
         self.bot_options={f'{m["name"]} · {live.pair_area(m) or live.area_name(m["location"]) or "?"} · {m["id"][:6]}':m['id'] for m in mons}
         if hasattr(self,'bot_picker') and self.bot_picker.winfo_exists():
             self.bot_picker.configure(values=list(self.bot_options))
-            if self.bot_choice.get() not in self.bot_options:self.bot_choice.set(next(iter(self.bot_options),''))
+            selected=next((key for key,ident in self.bot_options.items() if ident==selected_id),next(iter(self.bot_options),''))
+            if self.bot_choice.get()!=selected:self.bot_choice.set(selected)
         if hasattr(self,'bot_label') and self.bot_label.winfo_exists():self.bot_label.config(text='Bot · '+('Verbunden' if self.bot_connected else 'Getrennt')+f'  /  Test-Run {self.s["run"]}')
         if hasattr(self,'bot_event_label') and self.bot_event_label.winfo_exists():self.bot_event_label.config(text=self.bot_message)
     def bot_feedback(self,message):
@@ -1369,6 +1371,17 @@ class App:
         if kind not in ('connect','seed') and (self.bot_generating or not self.bot_game_active):return self.announce('Bot-Spiel starten und Seed bestätigen.')
         remote=(f'http://127.0.0.1:{self.server.server_port}',self.server.token);token=self.s['run_token']
         species=self.bot_species.get() if hasattr(self,'bot_species') else ''; name=self.bot_name.get() if hasattr(self,'bot_name') else ''; area=self.bot_area.get() if hasattr(self,'bot_area') else ''; ident=getattr(self,'bot_options',{}).get(self.bot_choice.get()) if hasattr(self,'bot_choice') else None
+        if kind=='evolve':
+            mon=next((m for m in (self.s['live'][1] or {}).get('mons',[]) if m['id']==ident),None)
+            if mon is None:return self.announce('Bot-Pokémon für die Entwicklung auswählen.')
+            species=DIALOG.askinteger('Entwicklung',f'{mon["name"]} · aktuelle ID {mon["species"]}\nNeue Pokémon-ID der Entwicklungsstufe (1–721):',parent=self.root,initialvalue=mon['species'],minvalue=1,maxvalue=721)
+            if species is None:return
+            if species==mon['species']:return self.announce('Bitte eine andere Pokémon-ID für die Entwicklung eingeben.')
+            name=DIALOG.askstring('Entwicklung',f'Neuer Pokémonname für ID {species} (oder beibehaltener Spitzname):',parent=self.root)
+            if name is None:return
+            name=name.strip()[:32]
+            if not name:return self.announce('Bitte einen Pokémonnamen eingeben.')
+            if not self.simulation or token!=self.s['run_token'] or not self.bot_game_active or self.bot_busy or self.bot_generating or getattr(self,'seed_generating',False):return self.announce('Test-Run oder Bot-Status hat sich geändert.')
         self.bot_busy=True
         def run():
             # Keep event tied to its original run, retry only explicit revision conflicts.
@@ -1378,6 +1391,9 @@ class App:
                 op=dict(kind='snapshot',protocol=44,rev=n['rev'],run_token=token,snapshot=self.bot_saved[1]) if kind=='resume' else core.bot_operation(n,kind,species=species,name=name,area=area,ident=ident)
                 try:
                     result=self.request(remote,op)
+                    if kind=='evolve':
+                        updated=next((m for m in (result['live'][1] or {}).get('mons',[]) if m['id']==ident),None)
+                        if not updated or updated['species']!=species or updated['name']!=name:raise ValueError('Entwicklung wurde nicht übernommen.')
                     return result
                 except ValueError as e:
                     if 'Stand geändert' not in str(e):raise

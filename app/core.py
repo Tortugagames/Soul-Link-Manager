@@ -406,7 +406,9 @@ def bot_operation(s,kind,*,species='',name='',area='',ident=None):
         info['badges']=min(8,s['badges'][1]+1)
     elif kind in ('level','evolve','move','ko'):
         if m is None:raise ValueError('Bot-Pokémon auswählen.')
-        if kind=='evolve':m.update(species=species,name=name)
+        if kind=='evolve':
+            if species==m['species']:raise ValueError('Entwicklung benötigt eine andere Pokémon-ID als die aktuelle.')
+            m.update(species=species,name=name)
         elif kind=='move':
             party=not m['party']
             if party and sum(x['party'] for x in mons)>=6:raise ValueError('Bot-Team ist voll.')
