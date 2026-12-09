@@ -19,3 +19,7 @@
 !/app/test_updater.py
 
 !/.gitattributes
+
+!/app/desktop.py
+!/app/design.py
+!/app/test_desktop.py

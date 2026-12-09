@@ -5,7 +5,7 @@ import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.re
 from pathlib import Path
 from version import VERSION, REPOSITORY, BRANCH
 ROOT=Path(__file__).resolve().parent.parent
-REQUIRED={'manager.py','core.py','engine.py','startsave.py','localdata.py','updater.py','version.py'}
+REQUIRED={'manager.py','core.py','engine.py','startsave.py','localdata.py','updater.py','version.py','desktop.py','design.py'}
 MAX_FILE=8*1024*1024
 MAX_TOTAL=30*1024*1024
 
@@ -67,7 +67,7 @@ def ensure_program_only(app):
     for p in app.iterdir():
         if p.is_symlink(): raise ValueError(f'Verknüpfung im Programmordner: {p.name}')
         if p.name=='__pycache__' and p.is_dir(): continue
-        if p.is_file() and (p.name in REQUIRED or p.name in {'test_manager.py','test_updater.py','_installed_manifest.json'}): continue
+        if p.is_file() and (p.name in REQUIRED or p.name in {'test_manager.py','test_updater.py','test_desktop.py','_installed_manifest.json'}): continue
         if p.is_file() and (app/'_installed_manifest.json').is_file():
             old=check_manifest(json.loads((app/'_installed_manifest.json').read_text(encoding='utf-8')))
             if p.name in old['files']: continue
@@ -115,15 +115,19 @@ def notify(text):
         ctypes.windll.user32.MessageBoxW(None,str(text),'Soul Link Manager – Update',0x10)
     else: print(text,file=sys.stderr)
 
+def gui_python():
+    p=Path(sys.executable); q=p.with_name('pythonw.exe')
+    return str(q if os.name=='nt' and q.is_file() else p)
+
 def start_helper(work, root=ROOT):
-    return subprocess.Popen([sys.executable,str(Path(work)/'apply_update.py'),'--apply',str(root),str(work),str(os.getpid())],cwd=str(root),creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    return subprocess.Popen([gui_python(),str(Path(work)/'apply_update.py'),'--apply',str(root),str(work),str(os.getpid())],cwd=str(root),creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
 
 def helper(root,work,pid):
     root,work=Path(root),Path(work); child=None; installed=False
     try:
         wait_parent(pid); swap(root,work); installed=True
         ready=work/'ready'; env=dict(os.environ,SLM_UPDATE_READY=str(ready))
-        child=subprocess.Popen([sys.executable,str(root/'app'/'manager.py')],cwd=str(root),env=env,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        child=subprocess.Popen([gui_python(),str(root/'app'/'manager.py')],cwd=str(root),env=env,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         deadline=time.monotonic()+40
         while time.monotonic()<deadline:
             if ready.is_file():
@@ -136,7 +140,7 @@ def helper(root,work,pid):
         if child and child.poll() is None:child.terminate(); child.wait(timeout=10)
         try:
             if installed:rollback(root,work)
-            if installed:subprocess.Popen([sys.executable,str(root/'app'/'manager.py')],cwd=str(root),creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            if installed:subprocess.Popen([gui_python(),str(root/'app'/'manager.py')],cwd=str(root),creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             notify(f'Update fehlgeschlagen: {e}\nDie alte Programmversion bleibt erhalten.')
         except Exception as rb:notify(f'Update fehlgeschlagen: {e}\nWiederherstellung fehlgeschlagen: {rb}\nSicherung: {work}/old_app')
         return 1

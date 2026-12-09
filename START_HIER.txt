@@ -1,32 +1,22 @@
-SOUL LINK MANAGER V4.2
+# Soul Link Manager 4.3.0
 
-UPDATE VON V4.1:
-ZIP direkt in deinen bisherigen Programmordner entpacken und die
-Programmdateien ersetzen. Alte config.json, tracker.json und start_template.bin
-nicht loeschen. Start_Manager.bat starten. Beim ersten Start werden die Daten
-nach %LOCALAPPDATA%\SoulLinkManager kopiert. Die alten Dateien bleiben erhalten.
-Bei einer neuen Installation daneben wird ein eindeutig erkannter alter Ordner
-uebernommen. Mehrere alte Ordner: Auswahl beim Start.
+Windows-Desktop-Anwendung für Pokémon Y Randomized Soul Link Nuzlockes. Keine Kampfhilfen, Spoiler oder kostenpflichtigen APIs.
 
-NEUINSTALLATION (z. B. dein Mate):
-ZIP entpacken und Start_Manager.bat starten. Jeder Windows-Nutzer hat eigene
-Einstellungen, Statistik und Startvorlage. Es werden keine ROMs verteilt.
-Python 3.10+ sowie Java, Azahar und Universal Pokemon Randomizer ZX erforderlich.
+## Start
 
-UPDATES:
-Unten links auf Update suchen / Update installieren klicken. Die App laedt die
-neuere Version direkt, prueft alle Dateien und startet neu. Kein Changelog.
-Laufende ROM-Erstellung oder aktive Lobby zuerst abschliessen / trennen.
-Die lokale Konfiguration, ROM, Spielstand und Cheats bleiben unberuehrt.
+Python 3.10+ (mit Tkinter), Java, Universal Pokémon Randomizer ZX und Azahar werden vorausgesetzt. ZIP vollständig entpacken und einmal `Start_Manager.bat` öffnen. Die App erstellt automatisch eine Windows-Startmenü-Verknüpfung namens **Soul Link Manager** (Soul-Ball-Icon), die direkt `pythonw.exe` verwendet. Bei einer bestehenden Installation wird der bekannte alte BAT-Starter automatisch ersetzt; benutzerdefinierte Starter bleiben unverändert. Unter Einstellungen kann die Verknüpfung repariert werden. Windows benötigt eventuell einen Moment, bis sie in der Suche erscheint.
 
-GitHub-Ziel: Tortugagames/Soul-Link-Manager, Branch main.
-Das Repository muss die Programmdateien und update.json enthalten und
-fuer anonyme Downloads oeffentlich sein. Bis dahin ist der Update-Server
-noch nicht erreichbar. Keine Konfigurationsdateien hochladen.
+## Änderungen in 4.3.0
 
-Bei neuen Releases Versionsnummer in app/version.py erhoehen und
-python build_manifest.py ausfuehren. Alle Programmdateien und update.json
-in einem gemeinsamen Commit veroeffentlichen. Keine Benutzerdaten committen.
+- Crimson, Amethyst, Midnight, Forest, Ivory und Monochrome; einklappbare Navigation, abgerundete Panels, animierte Hover-Effekte, responsives Layout.
+- Übersicht mit manuell gepflegtem Fortschritt, Regel-Level-Cap und Startaktionen. Statistikfilter nach Spieler, Zeitraum und Run, Diagramme und eigener Friedhof. Ältere Runs ohne gespeicherte Zeitstempel erscheinen unter dem Zeitraum „Alle“.
+- Moderne App-Dialoge, automatische lokale Design- und Fenstereinstellungen, Speichern gültiger Randomizer-Einstellungen nach Bestätigung der Original-ROM, Logdateien.
+- Konsolenloser Windows-Start, Schutz vor doppelten Instanzen, integrierter Ein-Klick-Updater ohne Changelog.
 
-Windows-/Azahar-End-to-End-Test steht noch aus. Spielstand-Reset und
-Schnellstart entsprechen V4.1. Die Superbonbons bleiben optional.
+## Daten
+
+Persönliche Daten liegen unter `%LOCALAPPDATA%\SoulLinkManager`. Updates ersetzen ausschließlich Programmcode. Die Randomizer-/Schnellstart-Engine bleibt gegenüber 4.2.1 unverändert. Bei einem neuen Seed wird `RandomizedSeed.cxi` ersetzt und der Pokémon-Y-Spielstandordner `00055e00` nach erfolgreicher ROM-Generierung gelöscht; die Startvorlage samt Metadaten wird optional eingesetzt, Superbonbons optional 2 × 999. Cheats werden nicht verändert. Alte Save States nicht laden.
+
+## Tests
+
+`python -m unittest discover -s app` prüft die Logik. Die Oberfläche wurde in einer grafischen Testumgebung geprüft. Native Windows-Startmenü-Verknüpfung, Taskleisten-Icon und Neustart nach echtem GitHub-Update benötigen einen Windows-Praxistest. Keine Spielstände, ROMs oder Configs werden verteilt.

@@ -64,7 +64,7 @@ def persist(s):
 def archive(s, result):
     h = dict(
         run=s['run'], players=s['players'][:], badges=s['badges'][:],
-        duration=round(time.time() - s['start']), pairs=copy.deepcopy(s['pairs']),
+        duration=round(time.time() - s['start']), start=s['start'], ended=time.time(), pairs=copy.deepcopy(s['pairs']),
         notes=s['notes'], result=result,
     )
     n = fresh(s['run'] + 1)

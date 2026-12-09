@@ -24,14 +24,14 @@ class MigrationTests(unittest.TestCase):
 class UpdateTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); self.root=pathlib.Path(self.tmp.name); self.app=self.root/'app'; self.app.mkdir()
-        self.files={n:b'# test\n' for n in updater.REQUIRED}; self.files['version.py']=b"VERSION = '4.3.0'\n"; self.manifest={'version':'4.3.0','files':{n:hashlib.sha256(b).hexdigest() for n,b in self.files.items()}}
+        self.files={n:b'# test\n' for n in updater.REQUIRED}; self.files['version.py']=b"VERSION = '99.0.0'\n"; self.manifest={'version':'99.0.0','files':{n:hashlib.sha256(b).hexdigest() for n,b in self.files.items()}}
         for n in updater.REQUIRED:(self.app/n).write_text('# old\n')
         (self.root/'config.json').write_text('private'); (self.root/'RandomizedSeed.cxi').write_text('ROM'); (self.root/'tracker.json').write_text('tracker')
     def get(self,url,limit):
         if url.endswith('update.json'):return json.dumps(self.manifest).encode()
         return self.files[url.rsplit('/',1)[1]]
     def test_version_check(self):
-        self.assertEqual(updater.check(self.get)['version'],'4.3.0'); self.manifest['version']=updater.VERSION; self.assertIsNone(updater.check(self.get))
+        self.assertEqual(updater.check(self.get)['version'],'99.0.0'); self.manifest['version']=updater.VERSION; self.assertIsNone(updater.check(self.get))
     def test_integrity(self):
         self.files['manager.py']=b'corrupt'
         with self.assertRaises(ValueError):updater.stage(self.manifest,self.root,self.get)
