@@ -40,7 +40,9 @@ class GameProfiles:
     def _base(self, cfg):
         if not str(cfg.get("output", "")).strip():
             raise ValueError("ROM-Ausgabeordner fehlt.")
-        out = engine.clean_path(cfg["output"]).resolve()
+        out = engine.clean_path(cfg["output"])
+        engine.no_links(out)
+        out = out.resolve()
         parent = engine.save_parent(cfg.get("saveParent", "")).resolve()
         engine.no_links(out)
         engine.no_links(parent)
@@ -211,6 +213,8 @@ class GameProfiles:
             target = parent / engine.TITLE_FOLDER
             engine.assert_save_safe(target)
             rom = Path(profile["output"]) / engine.DEST
+            # Establish the current owner before creating the first parked copy.
+            _safe_write(active, {"slot": LOCAL})
             slots.mkdir(parents=True, exist_ok=True)
             parked = self._park(slots, lobby_id)
             old_rom, old_save = _file_signature(source), _tree_signature(target)
