@@ -51,4 +51,29 @@ class UpdateInterfaceTests(unittest.TestCase):
     def test_common_dimensions(self):
         self.assertEqual(design.BUTTON_HEIGHT,54);self.assertTrue({'copy','download','user','bot','logout','menu'}.issubset(design.ICONS))
 
+class LaunchAndScrollTests(unittest.TestCase):
+    @patch.object(manager.localdata,'PREVIEW',False)
+    def test_bot_lobby_launch(self):
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d)/manager.engine.DEST).touch()
+            a=SimpleNamespace(simulation=True,busy=False,launch_busy=False,pending_seed=None,remote=None,cfg={'output':d,'azahar':'azahar.exe'},capture_draft=Mock(),start_seed=Mock(),announce=Mock())
+            manager.App.quick_launch(a);a.start_seed.assert_called_once_with(a.cfg);a.announce.assert_not_called()
+    @patch.object(manager.localdata,'PREVIEW',False)
+    def test_no_seed_in_bot_lobby(self):
+        a=SimpleNamespace(simulation=True,busy=False,launch_busy=False,cfg={},capture_draft=Mock(),start_seed=Mock(),announce=Mock())
+        manager.App.quick_launch(a);a.announce.assert_called_once_with(manager.engine.NO_SEED);a.start_seed.assert_not_called()
+    def test_fit_scroll_no_overflow_resets_origin(self):
+        c=Mock();c.bbox.return_value=(0,0,500,130);c.winfo_height.return_value=600;c.winfo_width.return_value=500;c.canvasy.return_value=-180
+        bar=Mock();bar.winfo_manager.return_value='place'
+        self.assertFalse(manager.App.fit_scroll(c,1,bar));c.configure.assert_called_once_with(scrollregion=(0,0,500,600));c.yview_moveto.assert_called_once_with(0);bar.place_forget.assert_called_once()
+    def test_fit_scroll_overflow_clamps_after_resize(self):
+        c=Mock();c.bbox.return_value=(0,0,500,700);c.winfo_height.return_value=600;c.winfo_width.return_value=500;c.canvasy.return_value=550
+        bar=Mock();bar.winfo_manager.return_value=''
+        self.assertTrue(manager.App.fit_scroll(c,1,bar));c.yview_moveto.assert_called_once_with(100/700);bar.place.assert_called_once()
+    def test_scroll_bounded_both_directions(self):
+        c=Mock();c.bbox.return_value=(0,0,500,800);c.winfo_height.return_value=600;c.canvasy.return_value=100
+        manager.App.scroll_pixels(c,1,1000);c.yview_moveto.assert_called_with(200/800)
+        manager.App.scroll_pixels(c,1,-1000);c.yview_moveto.assert_called_with(0)
+        c.winfo_height.return_value=900;manager.App.scroll_pixels(c,1,1000);c.yview_moveto.assert_called_with(0)
+
 if __name__=='__main__':unittest.main()

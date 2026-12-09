@@ -36,6 +36,33 @@ class EngineTests(unittest.TestCase):
         b=bytearray(0x200); b[0x100:0x104]=b'NCCH'; b[0x118:0x120]=title.to_bytes(8,'little'); p.write_bytes(b+bytes(1048576))
     def runner(self,args,**kwargs):
         self.rom(pathlib.Path(args[args.index('-o')+1])); return subprocess.CompletedProcess(args,0)
+    def test_launch_latest_seed_without_randomizer_paths(self):
+        self.rom(self.dest)
+        with patch.object(engine,'PREVIEW',False),patch.object(engine,'assert_closed') as closed,patch.object(engine.subprocess,'Popen') as spawn:
+            engine.launch({'output':str(self.output),'azahar':self.c['azahar']})
+            spawn.assert_called_once_with([self.c['azahar'],str(self.dest)],cwd=str(self.root),creationflags=engine.NO_WINDOW)
+            closed.assert_called_once()
+        self.assertEqual((self.target/'main').read_text(),'old save');self.assertEqual(self.cheat.read_text(),'leave me alone')
+    def test_launch_missing_seed(self):
+        self.dest.unlink()
+        with patch.object(engine,'PREVIEW',False),patch.object(engine.subprocess,'Popen') as spawn:
+            for c in ({},{'output':str(self.output)}):
+                with self.assertRaisesRegex(ValueError,'Kein Seed vorhanden'):engine.launch(c)
+            spawn.assert_not_called()
+    def test_launch_invalid_seed(self):
+        with patch.object(engine,'PREVIEW',False),patch.object(engine.subprocess,'Popen') as spawn:
+            with self.assertRaisesRegex(ValueError,'gültige Pokémon-Y-ROM'):engine.launch(self.c)
+            spawn.assert_not_called()
+    def test_launch_azahar_missing(self):
+        self.rom(self.dest)
+        with patch.object(engine,'PREVIEW',False),patch.object(engine.subprocess,'Popen') as spawn:
+            with self.assertRaisesRegex(ValueError,'Azahar-Pfad fehlt'):engine.launch({'output':str(self.output)})
+            spawn.assert_not_called()
+    def test_launch_original_rejected(self):
+        self.rom(self.dest)
+        with patch.object(engine,'PREVIEW',False),patch.object(engine.subprocess,'Popen') as spawn:
+            with self.assertRaisesRegex(ValueError,'Original-ROM'):engine.launch({**self.c,'rom':str(self.dest)})
+            spawn.assert_not_called()
     def test_success(self):
         p=engine.generate(self.c,runner=self.runner,closed=lambda c:None); self.assertEqual(p,self.dest); self.assertFalse(self.target.exists()); self.assertTrue(self.other.exists()); self.assertEqual(self.cheat.read_text(),'leave me alone'); self.assertEqual(engine.program_id(p),engine.TITLE)
     def test_template_restore(self):

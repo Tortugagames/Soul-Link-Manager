@@ -229,11 +229,26 @@ def generate(c, progress=lambda *args:None, runner=subprocess.run, closed=assert
     return dest
 
 
+NO_SEED = 'Kein Seed vorhanden. Erstelle einen neuen im Randomizer.'
+
+
 def launch(c):
-    c=validate(c); rom=Path(c['output'])/DEST
-    if not rom.is_file() or program_id(rom)!=TITLE: raise ValueError('Erstelle zuerst eine gültige neue ROM.')
-    assert_closed(c)
-    return subprocess.Popen([c['azahar'],str(rom)],cwd=str(Path(c['azahar']).parent),creationflags=NO_WINDOW)
+    # Starting an existing seed does not require the Randomizer, Java, original ROM
+    # or a save-reset configuration. This path never modifies ROMs or saves.
+    if PREVIEW: raise RuntimeError('Isolierte Testinstallation: Spielstart deaktiviert.')
+    if not str(c.get('output','')).strip(): raise ValueError(NO_SEED)
+    rom=clean_path(c['output'])/DEST
+    if not rom.is_file(): raise ValueError(NO_SEED)
+    no_links(rom)
+    if program_id(rom)!=TITLE: raise ValueError('Der vorhandene Seed ist keine gültige Pokémon-Y-ROM. Erstelle einen neuen im Randomizer.')
+    if c.get('rom') and Path(clean_path(c['rom'])).is_file() and os.path.samefile(rom,clean_path(c['rom'])):
+        raise ValueError('Die Ausgabe-ROM entspricht der Original-ROM. Erstelle einen neuen Seed im Randomizer.')
+    if not str(c.get('azahar','')).strip(): raise ValueError('Azahar-Pfad fehlt. Bitte unter Einstellungen → Pfade eintragen.')
+    exe=clean_path(c['azahar'])
+    if not exe.is_file() or (os.name=='nt' and exe.suffix.lower()!='.exe'):
+        raise ValueError('Azahar nicht gefunden. Bitte unter Einstellungen → Pfade prüfen.')
+    assert_closed({**c,'azahar':str(exe)})
+    return subprocess.Popen([str(exe),str(rom)],cwd=str(exe.parent),creationflags=NO_WINDOW)
 
 
 def fingerprint(c):

@@ -69,6 +69,43 @@ class Button(tk.Canvas):
 
     def set_enabled(self,b): self.enabled=b; self.configure(cursor='hand2' if b else 'arrow',takefocus=b); self.draw()
 
+class SeedSpinner(tk.Canvas):
+    """Lightweight 30 fps Pokéball with eased angular velocity and curved wind trails."""
+    def __init__(self,parent):
+        super().__init__(parent,width=118,height=78,bg=parent.cget('bg'),bd=0,highlightthickness=0)
+        self.job=None;self.started=0.0
+    def start(self):
+        if self.job is not None:return
+        self.started=time.monotonic();self.frame()
+    def stop(self):
+        if self.job is not None:self.after_cancel(self.job);self.job=None
+        self.delete('all')
+    def destroy(self):
+        self.stop();super().destroy()
+    def frame(self):
+        self.job=None
+        t=time.monotonic()-self.started;phase=t*math.tau/1.5
+        # The derivative is always positive, with an acceleration and deceleration each turn.
+        angle=phase-.70*math.sin(phase); x=76+2*math.sin(phase);y=39+1.6*math.cos(phase);r=24
+        speed=(1-.70*math.cos(phase))/1.70
+        self.delete('all')
+        for i in range(3):
+            fade=.35+.42*speed; ink='#'+''.join(f'{round(int(C["muted"][j:j+2],16)*fade+int(C["card"][j:j+2],16)*(1-fade)):02x}' for j in (1,3,5))
+            yy=26+i*13;shift=4*math.sin(phase+i*.8);length=17+15*speed-i*3
+            self.create_line(48-length+shift,yy-3,48-length*.55+shift,yy+1,48+shift,yy,fill=ink,width=2 if i==1 else 1.5,smooth=True,capstyle='round')
+        # Rotating two-tone disc; the seam and highlight rotate together.
+        self.create_oval(x-r,y-r,x+r,y+r,fill='#f6f5f4',outline='#101114',width=2)
+        self.create_arc(x-r,y-r,x+r,y+r,start=math.degrees(angle),extent=180,fill='#ce3655',outline='',style='pieslice')
+        dx=r*math.cos(angle);dy=-r*math.sin(angle)
+        self.create_line(x-dx,y-dy,x+dx,y+dy,fill='#171719',width=4,capstyle='round')
+        self.create_oval(x-r,y-r,x+r,y+r,outline='#101114',width=2)
+        self.create_oval(x-8,y-8,x+8,y+8,fill='#f6f5f4',outline='#171719',width=3)
+        self.create_oval(x-3,y-3,x+3,y+3,fill='#dadade',outline='')
+        hx=x-10*math.cos(angle)-9*math.sin(angle);hy=y+10*math.sin(angle)-9*math.cos(angle)
+        self.create_oval(hx-3,hy-2,hx+3,hy+2,fill='#f48b9f',outline='')
+        self.job=self.after(33,self.frame)
+
+
 class Card(tk.Canvas):
     def __init__(self,parent):
         super().__init__(parent,bg=parent.cget('bg'),bd=0,highlightthickness=0,height=60,width=120)
@@ -217,7 +254,7 @@ class App:
         try: self.cfg=engine.read_config(); self.config_confirmed=bool(self.cfg.get('confirmed_original',False))
         except Exception as e: self.cfg={}; self.config_error=str(e)
         self.appearance=desktop.prefs(); self.collapsed=bool(self.appearance.get('collapsed',False)); self.geometry_job=None; self.stats_player='Beide'; self.settings_tab='general'; self.reader=live.Reader(); self.pending_seed=None; self.seed_receipt=localdata.DATA_DIR/'pending_seed.json'; self.live_status='Warte auf Pokémon Y'; self.live_busy=False; self.live_signature=None; self.live_sample=None; self.sprite_images={}; self.sprite_pending={}; self.normal_geometry=None
-        self.bot_saved=None;self.game_active=False;self.remote_connected=False; self.simulation=False; self.bot_connected=False; self.bot_busy=False; self.sim_pause_live=False; self.bot_message='Noch kein Ereignis'; self.sprite_retry={}; self.small_sprites={}
+        self.launch_busy=False;self.seed_generating=False;self.bot_saved=None;self.game_active=False;self.remote_connected=False; self.simulation=False; self.bot_connected=False; self.bot_busy=False; self.sim_pause_live=False; self.bot_message='Noch kein Ereignis'; self.sprite_retry={}; self.small_sprites={}
         self.local_name=str(self.appearance.get('player_name') or self.s['players'][0]).strip()[:40] or 'Spieler 1'
         self.appearance['player_name']=self.local_name; self.sync_local_identity()
         root.title(desktop.TITLE); root.geometry('1220x820'); root.minsize(850,650); root.configure(bg=C['bg']); root.protocol('WM_DELETE_WINDOW',self.close); desktop.set_icon(root)
@@ -247,7 +284,7 @@ class App:
         self.update_status=label(bottom,'V'+VERSION+' · Prüfe …',9,muted=True,wraplength=202);self.update_status.pack(fill='x',pady=(0,6))
         self.update_button=Button(bottom,'Updaten',self.install_update,accent=True,icon='download');self.update_button.pack(fill='x');self.update_button.set_enabled(False)
         # Only the navigation scrolls; the primary action and updater stay accessible.
-        nav_wrap=tk.Frame(side,bg=C['side']);nav_wrap.pack(fill='both',expand=True,padx=6);self.nav_canvas=tk.Canvas(nav_wrap,bg=C['side'],highlightthickness=0,bd=0,yscrollincrement=12);self.nav_scroll=ttk.Scrollbar(nav_wrap,orient='vertical',command=self.nav_canvas.yview);self.nav_canvas.configure(yscrollcommand=self.nav_scroll.set);self.nav_canvas.pack(side='left',fill='both',expand=True)
+        nav_wrap=tk.Frame(side,bg=C['side']);nav_wrap.pack(fill='both',expand=True,padx=6);self.nav_canvas=tk.Canvas(nav_wrap,bg=C['side'],highlightthickness=0,bd=0,yscrollincrement=0);self.nav_scroll=ttk.Scrollbar(nav_wrap,orient='vertical',command=self.nav_canvas.yview);self.nav_canvas.configure(yscrollcommand=self.nav_scroll.set);self.nav_canvas.pack(side='left',fill='both',expand=True,padx=(0,9))
         self.nav_frame=tk.Frame(self.nav_canvas,bg=C['side']);self.nav_window=self.nav_canvas.create_window(0,0,anchor='nw',window=self.nav_frame)
         self.nav_canvas.bind('<Configure>',lambda e:(self.nav_canvas.itemconfigure(self.nav_window,width=e.width),self.resize_nav()))
         self.nav_frame.bind('<Configure>',self.resize_nav)
@@ -262,7 +299,7 @@ class App:
         self.refresh_navigation();self.set_sidebar(self.collapsed,save=False)
         main=tk.Frame(self.root,bg=C['bg']); main.pack(side='left',fill='both',expand=True)
         head=tk.Frame(main,bg=C['bg']); head.pack(fill='x',padx=28,pady=(20,15)); self.title=label(head,'',23,bold=True); self.title.pack(side='left'); self.head_status=label(head,'',10,muted=True); self.head_status.pack(side='right')
-        wrap=tk.Frame(main,bg=C['bg']); wrap.pack(fill='both',expand=True,padx=(24,12),pady=(0,16)); self.canvas=tk.Canvas(wrap,bg=C['bg'],highlightthickness=0,yscrollincrement=12); self.main_scroll=ttk.Scrollbar(wrap,orient='vertical',command=self.canvas.yview); self.canvas.configure(yscrollcommand=self.main_scroll.set); self.canvas.pack(side='left',fill='both',expand=True); self.content=tk.Frame(self.canvas,bg=C['bg']); self.content_id=self.canvas.create_window(0,0,anchor='nw',window=self.content); self.canvas.bind('<Configure>',self.resize_content); self.content.bind('<Configure>',self.queue_scrollregion); self.root.bind_all('<MouseWheel>',self.wheel); self.root.bind_all('<Button-4>',self.wheel); self.root.bind_all('<Button-5>',self.wheel)
+        wrap=tk.Frame(main,bg=C['bg']); wrap.pack(fill='both',expand=True,padx=(24,12),pady=(0,16)); self.canvas=tk.Canvas(wrap,bg=C['bg'],highlightthickness=0,yscrollincrement=0); self.main_scroll=ttk.Scrollbar(wrap,orient='vertical',command=self.canvas.yview); self.canvas.configure(yscrollcommand=self.main_scroll.set); self.canvas.pack(side='left',fill='both',expand=True,padx=(0,9)); self.content=tk.Frame(self.canvas,bg=C['bg']); self.content_id=self.canvas.create_window(0,0,anchor='nw',window=self.content); self.canvas.bind('<Configure>',self.resize_content); self.content.bind('<Configure>',self.queue_scrollregion); self.root.bind_all('<MouseWheel>',self.wheel); self.root.bind_all('<Button-4>',self.wheel); self.root.bind_all('<Button-5>',self.wheel)
         self.toast_frame=Card(main);self.toast_frame.configure(width=390); self.toast=label(self.toast_frame.body,'',10,wraplength=350);self.toast.pack(fill='x')
     def resize_content(self,e):
         if int(float(self.canvas.itemcget(self.content_id,'width')))!=e.width:
@@ -270,29 +307,50 @@ class App:
         self.queue_scrollregion()
     def queue_scrollregion(self,e=None):
         if getattr(self,'scroll_job',None) is None: self.scroll_job=self.root.after_idle(self.update_scrollregion)
+    @staticmethod
+    def fit_scroll(canvas,window,scrollbar):
+        box=canvas.bbox(window)
+        if not box:return False
+        height=max(1,canvas.winfo_height()); width=max(1,canvas.winfo_width())
+        extent=max(0,box[3]-box[1]); overflow=extent>height
+        # A fitting page has exactly the viewport's scrollregion, never a smaller one.
+        # Preserve a valid pixel offset on resize, clamp it at both ends.
+        top=max(0,min(round(canvas.canvasy(0)),max(0,extent-height))) if overflow else 0
+        canvas.configure(scrollregion=(0,0,width,max(height,extent)))
+        canvas.xview_moveto(0);canvas.yview_moveto(top/max(height,extent))
+        if overflow:
+            if not scrollbar.winfo_manager():scrollbar.place(relx=1,rely=0,relheight=1,width=9,anchor='ne')
+        elif scrollbar.winfo_manager():scrollbar.place_forget()
+        return overflow
+    @staticmethod
+    def scroll_pixels(canvas,window,pixels):
+        box=canvas.bbox(window)
+        if not box:return
+        height=max(1,canvas.winfo_height());extent=max(0,box[3]-box[1]);limit=max(0,extent-height)
+        if not limit:canvas.yview_moveto(0);return
+        top=max(0,min(round(canvas.canvasy(0))+pixels,limit))
+        canvas.yview_moveto(top/extent)
     def update_scrollregion(self):
         self.scroll_job=None
-        box=self.canvas.bbox(self.content_id)
-        if box:
-            self.canvas.configure(scrollregion=box)
-            needs=box[3]-box[1]>self.canvas.winfo_height()+1
-            if needs and not self.main_scroll.winfo_manager():self.main_scroll.pack(side='right',fill='y',before=self.canvas)
-            elif not needs and self.main_scroll.winfo_manager():self.main_scroll.pack_forget()
+        if not self.fit_scroll(self.canvas,self.content_id,self.main_scroll):self.cancel_wheel()
+    def cancel_wheel(self):
+        job=getattr(self,'wheel_job',None)
+        if job is not None:self.root.after_cancel(job)
+        self.wheel_job=None;self.wheel_delta=0
     def wheel(self,e):
         if isinstance(e.widget,(tk.Text,ttk.Treeview,ttk.Combobox)): return
-        if str(e.widget).startswith(str(self.nav_canvas)):
-            delta=-int(e.delta/120) if getattr(e,'delta',0) else (-1 if getattr(e,'num',0)==4 else 1)
-            self.nav_canvas.yview_scroll(delta*3,'units');return 'break'
-        if str(e.widget).startswith(str(self.content)) or e.widget==self.canvas:
-            if getattr(e,'delta',0):
-                delta=-e.delta/120
-            else: delta=-1 if getattr(e,'num',0)==4 else 1
-            self.wheel_delta=getattr(self,'wheel_delta',0)+delta*3
-            if getattr(self,'wheel_job',None) is None: self.wheel_job=self.root.after(16,self.flush_wheel)
+        delta=-e.delta/120 if getattr(e,'delta',0) else (-1 if getattr(e,'num',0)==4 else 1)
+        if str(e.widget).startswith(str(self.nav_canvas)) or e.widget==self.nav_scroll:
+            self.scroll_pixels(self.nav_canvas,self.nav_window,round(delta*36));return 'break'
+        if str(e.widget).startswith(str(self.content)) or e.widget in (self.canvas,self.main_scroll):
+            box=self.canvas.bbox(self.content_id)
+            if not box or box[3]-box[1]<=self.canvas.winfo_height():self.cancel_wheel();self.canvas.yview_moveto(0);return 'break'
+            self.wheel_delta=getattr(self,'wheel_delta',0)+delta*36
+            if getattr(self,'wheel_job',None) is None:self.wheel_job=self.root.after(16,self.flush_wheel)
             return 'break'
     def flush_wheel(self):
         self.wheel_job=None; steps=int(self.wheel_delta); self.wheel_delta-=steps
-        if steps: self.canvas.yview_scroll(steps,'units')
+        if steps:self.scroll_pixels(self.canvas,self.content_id,steps)
     def announce(self,text):
         self.toast.config(text=str(text));self.toast_frame.place(relx=1,rely=1,x=-24,y=-18,anchor='se',width=min(390,max(220,self.content.winfo_width()-24)));tk.Misc.tkraise(self.toast_frame)
         if self.toast_job is not None:self.root.after_cancel(self.toast_job)
@@ -305,16 +363,11 @@ class App:
     def lobby_ready(self):return self.lobby_active() and (not self.remote or self.remote_connected) and core.lobby_ready(self.s)
     def reveal_nav(self,button):
         if not button.winfo_ismapped():return
-        total=max(1,self.nav_frame.winfo_height());height=self.nav_canvas.winfo_height();y=button.winfo_rooty()-self.nav_frame.winfo_rooty();top=self.nav_canvas.canvasy(0)
-        if y<top:self.nav_canvas.yview_moveto(y/total)
-        elif y+button.winfo_height()>top+height:self.nav_canvas.yview_moveto((y+button.winfo_height()-height)/total)
+        height=self.nav_canvas.winfo_height();y=button.winfo_rooty()-self.nav_frame.winfo_rooty();top=self.nav_canvas.canvasy(0)
+        if y<top:self.scroll_pixels(self.nav_canvas,self.nav_window,round(y-top))
+        elif y+button.winfo_height()>top+height:self.scroll_pixels(self.nav_canvas,self.nav_window,round(y+button.winfo_height()-top-height))
     def resize_nav(self,e=None):
-        box=self.nav_canvas.bbox(self.nav_window)
-        if not box:return
-        self.nav_canvas.configure(scrollregion=box)
-        needs=box[3]-box[1]>self.nav_canvas.winfo_height()+1
-        if needs and not self.nav_scroll.winfo_manager():self.nav_scroll.pack(side='right',fill='y',before=self.nav_canvas)
-        elif not needs and self.nav_scroll.winfo_manager():self.nav_scroll.pack_forget()
+        self.fit_scroll(self.nav_canvas,self.nav_window,self.nav_scroll)
     def refresh_navigation(self):
         if self.lobby_active():
             if not self.lobby_group.winfo_manager():self.lobby_group.pack(fill='x',padx=6,pady=(3,8),after=self.buttons['lobby'])
@@ -334,14 +387,14 @@ class App:
             if self.setup_dirty and self.config_confirmed and not self.busy:self.save_setup(quiet=True)
             if getattr(self,'field_job',None):self.root.after_cancel(self.field_job); self.field_job=None
         self.vars={}; self.setup_status=None
-        self.page=page
+        self.cancel_wheel(); self.page=page
         for k,b in self.buttons.items(): b.active=k==page; b.draw()
         for w in self.content.winfo_children(): w.destroy()
-        self.title.config(text={'overview':'Übersicht','pairs':'Soul Links','stats':'Statistiken','randomizer':'Randomizer','lobby':'Lobby','live':'Live-Tracker','grave':'Friedhof','settings':'Einstellungen'}[page]); (self.build_waiting if page in self.LOBBY_PAGES and not self.lobby_ready() else getattr(self,'build_'+page))(); self.canvas.yview_moveto(0); self.refresh_header()
+        self.title.config(text={'overview':'Übersicht','pairs':'Soul Links','stats':'Statistiken','randomizer':'Randomizer','lobby':'Lobby','live':'Live-Tracker','grave':'Friedhof','settings':'Einstellungen'}[page]); (self.build_waiting if page in self.LOBBY_PAGES and not self.lobby_ready() else getattr(self,'build_'+page))(); self.canvas.yview_moveto(0); self.queue_scrollregion(); self.refresh_header()
     def refresh_header(self):
         self.head_status.config(text=f'{"TEST · " if self.simulation else ""}Run {self.s["run"]}  ·  {self.local_name}' if self.lobby_active() else self.local_name)
         self.identity.config(text=f'{self.local_name} · Spieler {self.player+1}')
-        self.play_button.set_enabled(not self.busy)
+        self.play_button.set_enabled(not self.busy and not self.launch_busy)
         self.connection.config(text='TESTLOBBY · '+('Bot verbunden' if self.bot_connected else 'Bot getrennt') if self.simulation else ('Lobby verbunden' if self.remote_connected else 'Verbindung unterbrochen') if self.remote else 'Lobby aktiv · Host' if self.server else 'Keine aktive Lobby')
     def sync_local_identity(self):
         with core.LOCK:
@@ -527,7 +580,12 @@ class App:
         self.root.clipboard_clear();self.root.clipboard_append(value);self.announce(title+' kopiert.')
     def build_randomizer(self):
         b=self.section('Neuen Seed generieren')
-        self.job_status=label(b,getattr(self,'job_text','Bereit.'),10,muted=True,wraplength=650); self.job_status.pack(fill='x',pady=(3,6)); self.job_bar=ttk.Progressbar(b,maximum=100,value=getattr(self,'job_pct',0)); self.job_bar.pack(fill='x'); self.gen_button=Button(b,'Neuen Seed erstellen',self.generate,accent=True); self.gen_button.pack(fill='x',pady=(12,5)); self.gen_button.set_enabled(not self.busy)
+        self.seed_activity=tk.Frame(b,bg=C['card']);self.seed_activity.pack(fill='x',pady=(3,6))
+        self.seed_spinner=SeedSpinner(self.seed_activity)
+        self.seed_details=tk.Frame(self.seed_activity,bg=C['card']);self.seed_details.pack(side='left',fill='x',expand=True)
+        self.job_status=label(self.seed_details,getattr(self,'job_text','Bereit.'),10,muted=True,wraplength=650);self.job_status.pack(fill='x',pady=(3,6))
+        self.job_bar=ttk.Progressbar(self.seed_details,maximum=100,value=getattr(self,'job_pct',0));self.job_bar.pack(fill='x')
+        self.gen_button=Button(b,'Neuen Seed erstellen',self.generate,accent=True);self.gen_button.pack(fill='x',pady=(12,5));self.gen_button.set_enabled(not self.busy and not self.launch_busy);self.sync_seed_spinner()
         b=self.section('Schnellstart & Superbonbons')
         available=engine.TEMPLATE.is_file()
         self.template_enabled=tk.BooleanVar(value=available and self.cfg.get('use_template',False))
@@ -680,7 +738,7 @@ class App:
     def generate(self):
         if self.simulation:return self.announce('Testmodus: Nutze Host-Runwechsel im Entwicklerbereich. Keine ROM-Änderung.')
         if localdata.PREVIEW:return self.announce('Testversion: ROM und Spielstand bleiben unverändert.')
-        if self.busy or self.net_busy:return
+        if self.busy or self.net_busy or self.launch_busy:return
         if getattr(self,'pending_seed',None):return self.retry_seed()
         if not self.remote and self.player!=0:return self.announce('Lokale ROM-Generierung gehört zu Spieler 1.')
         if self.remote and self.s['seeded'][1]:return self.announce('Der Host muss zuerst den nächsten gemeinsamen Run starten.')
@@ -689,15 +747,22 @@ class App:
         c=dict(self.cfg)
         if not DIALOG.askyesno('Neuen Seed erstellen','Neuen Seed erstellen?',parent=self.root):return
         self.generation_cfg=c;self.game_active=False;self.publish_presence()
-        self.busy=True;self.play_button.set_enabled(False); self.set_job(3,'Prüfe Voraussetzungen …'); self.gen_button.set_enabled(False);self.refresh_template_controls();self.generation_token=self.s['run_token']
+        self.busy=True;self.seed_generating=True;self.play_button.set_enabled(False); self.set_job(3,'Prüfe Voraussetzungen …'); self.gen_button.set_enabled(False);self.refresh_template_controls();self.generation_token=self.s['run_token']
         def run():return str(engine.generate(c,lambda n,m:self.q.put((self.set_job,(n,m)))))
         self.worker(run,self.generated,self.job_error)
+    def sync_seed_spinner(self):
+        if self.page!='randomizer' or not hasattr(self,'seed_spinner') or not self.seed_spinner.winfo_exists():return
+        if self.seed_generating:
+            if not self.seed_spinner.winfo_manager():self.seed_spinner.pack(side='left',before=self.seed_details,padx=(0,8))
+            self.seed_spinner.start()
+        else:
+            self.seed_spinner.stop();self.seed_spinner.pack_forget()
     def set_job(self,pct,text):
         self.job_pct=pct; self.job_text=text; self.announce(text)
-        if self.page=='randomizer': self.job_bar.configure(value=pct); self.job_status.config(text=text)
+        if self.page=='randomizer': self.job_bar.configure(value=pct); self.job_status.config(text=text);self.sync_seed_spinner()
     def generated(self,data):
         if self.net_busy:self.root.after(100,lambda:self.generated(data));return
-        self.busy=False;self.play_button.set_enabled(True); self.reader=live.Reader();self.live_signature=None;self.live_sample=None;self.game_active=False
+        self.busy=False;self.seed_generating=False;self.sync_seed_spinner();self.play_button.set_enabled(not self.launch_busy); self.reader=live.Reader();self.live_signature=None;self.live_sample=None;self.game_active=False
         if self.page=='randomizer':self.gen_button.set_enabled(True);self.refresh_template_controls()
         if self.s['run_token']!=self.generation_token:
             return self.error('Run gewechselt','ROM erstellt, aber der gemeinsame Run wurde inzwischen geändert. Bitte mit dem Host abgleichen; Azahar wurde nicht gestartet.')
@@ -711,7 +776,7 @@ class App:
         self.set_job(100,'Neue ROM und Run bereit.')
         c=dict(getattr(self,'generation_cfg',self.cfg))
         if self.setup_dirty and self.config_confirmed:self.save_setup(quiet=True)
-        if c.get('auto_launch'):self.worker(lambda:engine.launch(c),lambda _:self.announce('Azahar gestartet.'),lambda e:self.error('ROM fertig – Start fehlgeschlagen',e))
+        if c.get('auto_launch'):self.start_seed(c,'ROM fertig – Start fehlgeschlagen')
     def retry_seed(self):
         if self.net_busy or self.busy or not self.pending_seed:return
         remote,token=self.pending_seed
@@ -733,23 +798,32 @@ class App:
                 raise
         self.worker(send,ok,fail)
     def job_error(self,e):
-        self.busy=False;self.play_button.set_enabled(True); self.set_job(0,str(e));
+        self.busy=False;self.seed_generating=False;self.play_button.set_enabled(not self.launch_busy); self.set_job(0,str(e));
         if self.page=='randomizer': self.gen_button.set_enabled(True); self.refresh_template_controls()
         if self.setup_dirty and self.config_confirmed:self.save_setup(quiet=True)
         self.error('Randomizer',e)
     def launch(self):
-        if localdata.PREVIEW or self.simulation:return self.announce('Bitte Pokémon Y wie gewohnt in Azahar starten.')
-        if self.busy: return
-        if self.pending_seed or (self.remote and not self.s['seeded'][1]):return self.announce('Bitte zuerst den neuen Run synchronisieren bzw. Seed erstellen.')
-        if self.save_setup():
-            self.worker(lambda:engine.launch(dict(self.cfg)),lambda _:self.announce('Azahar gestartet.'),lambda e:self.error('Azahar',e))
+        self.quick_launch()
     def quick_launch(self):
-        if localdata.PREVIEW or self.simulation:return self.announce('Bitte Pokémon Y wie gewohnt in Azahar starten.')
-        if self.busy:return
+        if localdata.PREVIEW:return self.announce('Isolierte Testinstallation: Spielstart deaktiviert.')
+        if self.busy or self.launch_busy:return
+        self.capture_draft()
+        # Start is independent of Randomizer configuration and allowed in the local bot lobby.
+        c=dict(self.cfg)
+        if not str(c.get('output','')).strip() or not (engine.clean_path(c['output'])/engine.DEST).is_file():
+            return self.announce(engine.NO_SEED)
         if self.pending_seed or (self.remote and not self.s['seeded'][1]):return self.announce('Bitte zuerst den neuen Run synchronisieren bzw. Seed erstellen.')
-        if not self.config_confirmed or self.setup_dirty:
-            self.open_paths(); self.announce('Bitte Einrichtung prüfen.'); return
-        self.worker(lambda:engine.launch(dict(self.cfg)),lambda _:self.announce('Azahar gestartet.'),lambda e:self.error('Azahar',e))
+        self.start_seed(c)
+    def start_seed(self,c,title='Azahar'):
+        if self.launch_busy or self.busy:return
+        self.launch_busy=True;self.play_button.set_enabled(False)
+        if self.page=='randomizer':self.gen_button.set_enabled(False)
+        def finish():
+            self.launch_busy=False;self.play_button.set_enabled(not self.busy)
+            if self.page=='randomizer':self.gen_button.set_enabled(not self.busy)
+        def ok(_):finish();self.announce('Azahar gestartet.')
+        def fail(e):finish();self.error(title,e)
+        self.worker(lambda:engine.launch(c),ok,fail)
     def setup_shortcut(self,force=False):
         def done(ok):
             if force:self.announce('Windows-Verknüpfung erstellt.' if ok else 'Windows-Funktion nicht verfügbar.')
@@ -798,7 +872,7 @@ class App:
             if job is not None:self.root.after_cancel(job); setattr(self,key,None)
         update_text=self.update_status.cget('text'); update_button=self.update_button.label; update_enabled=self.update_button.enabled
         for w in self.root.winfo_children():w.destroy()
-        self.buttons={}; self.page=None; self.shell(); self.show(page); self.update_ui(update_text,update_button,update_enabled); self.announce('Design gespeichert.')
+        self.wheel_delta=0;self.buttons={}; self.page=None; self.shell(); self.show(page); self.update_ui(update_text,update_button,update_enabled); self.announce('Design gespeichert.')
     def build_settings(self):
         tabs=tk.Frame(self.content,bg=C['bg']);tabs.pack(fill='x',pady=(0,12))
         keys=[('general','Allgemein'),('appearance','Design'),('paths','Pfade'),('windows','Windows'),('developer','Entwickler')];buttons=[Button(tabs,title,lambda k=key:self.switch_settings(k),accent=self.settings_tab==key) for key,title in keys];old=[0]
@@ -1165,7 +1239,7 @@ class App:
         if localdata.PREVIEW:return
         if self.update_busy or not self.update_available:return
         if self.update_check_busy:return self.announce('Update-Prüfung läuft gerade.')
-        if self.busy or getattr(self,'detect_busy',False): return self.announce('Bitte laufenden Randomizer-Vorgang abschließen.')
+        if self.busy or self.launch_busy or getattr(self,'detect_busy',False): return self.announce('Bitte laufenden Vorgang abschließen.')
         if self.server or self.remote or self.net_busy: return self.announce('Bitte Lobby vor dem Update trennen.')
         self.capture_draft()
         if self.setup_dirty and not self.save_setup():return
@@ -1194,7 +1268,7 @@ class App:
         self.root.destroy()
     def close(self):
         if self.update_busy: return DIALOG.showinfo('Update','Update läuft.',parent=self.root)
-        if self.busy:return DIALOG.showinfo('Randomizer','Die ROM-Erstellung läuft. Schließen ist erst nach Abschluss möglich.',parent=self.root)
+        if self.busy or self.launch_busy:return DIALOG.showinfo('Soul Link Manager','Ein Vorgang läuft. Schließen ist erst nach Abschluss möglich.',parent=self.root)
         self.capture_draft()
         if self.setup_dirty and self.config_confirmed:self.save_setup(quiet=True)
         if self.net_busy:return DIALOG.showinfo('Lobby','Eine Synchronisation läuft gerade.',parent=self.root)
