@@ -11,6 +11,7 @@ This branch is not an installable V5 release yet.
 - Fresh-view projection hides stale living tracked pairs without erasing durable identities.
 - Shared seed job domain model: prepare, install, commit or rollback. No game files touched by this model.
 - V5 HTTP service and client: authenticated fixed membership, local host storage, guest cache, timeout, reconnect/session epoch, live readiness, idempotent shared-seed acknowledgments and active deletion notice. Loopback integration tests; not connected to Tk yet.
+- Local seed transaction module: isolated generation, same-volume backups, persistent recovery journal, rollback and commit cleanup. Tested with synthetic ROM/save files; not wired into the live UI.
 
 ## Integration checklist (not yet implemented)
 - Wire V5 HTTP service into the manager and implement host-address edit; deletion notification when a host deletes while offline still needs a discovery/revocation mechanism.
@@ -18,7 +19,7 @@ This branch is not an installable V5 release yet.
 - Host autosave + guest cache on accepted state; handle corrupt/missing files visibly; never overwrite existing tracker on startup.
 - Bind each lobby to its own local ROM and save profile. Verify safe Azahar profile switching; block start/reset if paths do not belong to selected lobby. Do not copy personal ROMs into GitHub.
 - New-session fresh snapshots from both peers before tabs unlock; respect save-based box freshness, preserve manual assignments and graveyard, correct badges from valid samples; KO only from valid observed transitions.
-- Joint seed job: both closed and both available; local preflight; prepare ROM and starter data without modifying old files; durable install/rollback journal per peer; explicit acknowledgments; crash/reconnect reconciliation; no automatic emulator start until both committed.
+- Wire joint seed job to local transaction module: both closed and both available; local preflight; explicit acknowledgments; crash/reconnect reconciliation; no automatic emulator start until both committed.
 - Bot lifecycle: persistent isolated test lobby, reconnect, failure and recovery, shared run, deletion, no real game data touched.
 - Updater allowlist/manifest includes new production modules; V5 version bump only for final candidate.
 - Windows full suite, UI/manual acceptance, two-peer protocol and restart tests, real ROM/saves test. No release on unverified data-loss path.
