@@ -1,8 +1,8 @@
 # V5.1 – Online Multiplayer (development)
 
 ## Design
-- HTTPS relay through Cloudflare Workers Free / SQLite-backed Durable Objects; no paid services or API subscriptions. No port forward, VPN, external player application or Python dependency.
-- This is a relayed connection, not direct P2P. The relay is trusted and TLS is encrypted in transit, not end-to-end. No ROM/save upload. Only the existing lobby protocol passes through the relay.
+- HTTPS relay through Cloudflare Workers Free / SQLite-backed Durable Objects; no paid services or API subscriptions. No port forward, VPN, external player application or Python dependency. Online encryption uses the built-in Windows CNG API.
+- This is a relayed connection, not direct P2P. Payloads are end-to-end encrypted with Windows CNG AES-256-GCM, using an independent key derived from the high-entropy private invitation. HTTPS is also mandatory. The relay sees room identifiers, timing, sizes and transport credentials, not the inner lobby payload. No ROM/save upload. Only encrypted messages for the existing lobby protocol pass through the relay.
 - Relay persists only two credential digests per room, not game state. Host remains authoritative, local lobby membership/run files are unchanged. Room routing uses an unguessable lobby ID and distinct host/guest capabilities. Invite codes are private and contain a relay address and invitation capability.
 - The provider has a 100,000 request/day free limit and 13,000 GB-s/day Durable Object duration limit; keep the account on Free. Operations fail at quota rather than incur charges. Availability and free quotas are not guaranteed forever. No automatic paid fallback.
 - Deployment is not yet performed; repository code alone does not create an internet endpoint.

@@ -2,7 +2,7 @@
 // The local host remains authoritative. Deploy ONLY on Workers Free.
 import { DurableObject } from "cloudflare:workers";
 
-const MAX = 2 * 1024 * 1024 + 65536;
+const MAX = 3 * 1024 * 1024;
 const HEX = /^[0-9a-f]{64}$/;
 const ID = /^[0-9a-f]{32}$/;
 const json = (body, status = 200) => Response.json(body, {status, headers:{"Cache-Control":"no-store"}});
@@ -62,7 +62,7 @@ export class Room extends DurableObject {
       if(path==="register")return json({ok:true});
       if(this.polling)return json({error:"host busy"},409);
       const a=data.answer;
-      if(a&&this.pending&&a.id===this.pending.id&&this.pending.sent&&!this.pending.answer){
+      if(a&&this.pending&&a.id===this.pending.id&&this.pending.sent&&!this.pending.answer&&typeof a.box==="string"&&a.box.length<=MAX-256){
         this.pending.answer=a;
       }
       this.polling=true;
@@ -81,7 +81,7 @@ export class Room extends DurableObject {
     if(path!=="guest"||!this.guest||!equal(this.guest,fingerprint))return json({error:"host unavailable"},403);
     if(Date.now()-this.last>20000)return json({error:"host offline"},409);
     if(this.pending)return json({error:"request in flight"},409);
-    if(data.protocol!==50)return json({error:"protocol mismatch"},400);
+    if(typeof data.box!=="string"||data.box.length>MAX-256||!/^[A-Za-z0-9_=-]+$/.test(data.box))return json({error:"invalid encrypted payload"},400);
     const id=crypto.randomUUID().replaceAll("-","");
     const item={id,payload:data,sent:false,answer:null};this.pending=item;
     try{

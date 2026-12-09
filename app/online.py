@@ -1,7 +1,7 @@
 """Free-tier HTTPS relay adapter for the existing V5 lobby protocol.
 
-The relay is a trusted transport, not an authoritative game server. TLS protects
-traffic in transit; the relay provider can read it. No game files are uploaded.
+The relay is not an authoritative game server. HTTPS plus end-to-end AES-GCM
+protects the existing lobby payload. No game files are uploaded.
 """
 import base64
 import hashlib
@@ -16,9 +16,10 @@ from urllib.error import HTTPError, URLError
 
 from lobby_session import LobbyClient, SessionChanged, PROTOCOL, LIMIT, _NoRedirect
 from lobbies import checked_id
+import online_crypto
 
 PREFIX = "SLM51-"
-MAX_WIRE = LIMIT + 65536
+MAX_WIRE = 3 * 1024 * 1024
 INVITE = re.compile(r"[A-Za-z0-9_-]{32}")
 ORIGIN = re.compile(r"https://[a-z0-9](?:[a-z0-9.-]{0,180})\.workers\.dev")
 
@@ -61,6 +62,22 @@ def host_key(identity, lobby_id):
     return hmac.new(bytes.fromhex(identity["secret"]), ("relay-host:" + lobby_id).encode("ascii"), hashlib.sha256).hexdigest()
 
 
+def payload_key(lobby_id, invite):
+    return hmac.new(invite.encode('ascii'), ('payload-v1:' + lobby_id).encode('ascii'), hashlib.sha256).digest()
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+
+
+def request_aad(room):
+    return ('SLM51:' + room + ':request').encode('ascii')
+
+
+def response_aad(room, box):
+    return ('SLM51:' + room + ':response:' + hashlib.sha256(box.encode('ascii')).hexdigest()).encode('ascii')
+
+
 class RelayTransport:
     def __init__(self, url, lobby_id):
         self.url = origin(url)
@@ -98,11 +115,13 @@ class RelayTransport:
 class OnlineClient(LobbyClient):
     def __init__(self, store, code, *, transport=None):
         url, lobby_id, invite = parse_code(code)
+        online_crypto.check_available()
         super().__init__(store, "http://127.0.0.1:8765")
         self.endpoint = code
         self.room_id = lobby_id
         self.invite = invite
         self.key = guest_key(lobby_id, invite)
+        self.payload_key = payload_key(lobby_id, invite)
         self.transport = transport or RelayTransport(url, lobby_id)
 
     def connect(self, name, *, invite=None, lobby_id=None):
@@ -111,7 +130,14 @@ class OnlineClient(LobbyClient):
         return super().connect(name, invite=self.invite, lobby_id=lobby_id)
 
     def _call(self, **payload):
-        result = self.transport.post("guest", self.key, dict(protocol=PROTOCOL, **payload))
+        message = encode({"ts": int(time.time()), "payload": dict(protocol=PROTOCOL, **payload)})
+        box = online_crypto.seal(self.payload_key, message, request_aad(self.room_id))
+        reply = self.transport.post("guest", self.key, {"box": box})
+        if not isinstance(reply.get("box"), str):
+            raise OSError("Online-Relay hat keine verschlüsselte Host-Antwort erhalten.")
+        result = json.loads(online_crypto.unseal(self.payload_key, reply["box"], response_aad(self.room_id, box)))
+        if not isinstance(result, dict):
+            raise ValueError("Ungültige Online-Host-Antwort.")
         if "error" in result:
             if result.get("session_changed"):
                 raise SessionChanged(result["error"])
@@ -129,6 +155,9 @@ class HostRelay:
         self.code = invitation(url, row["id"], row["invite"])
         self.guest_key = guest_key(row["id"], row["invite"])
         self.key = host_key(session.store.identity(), row["id"])
+        self.payload_key = payload_key(row["id"], row["invite"])
+        self.room_id = row["id"]
+        self.seen = {}
         self.transport = transport or RelayTransport(url, row["id"])
         self.stop_event = threading.Event()
         self.thread = None
@@ -140,6 +169,7 @@ class HostRelay:
 
     def start(self):
         # A failed online setup must not silently open a public/LAN listener.
+        online_crypto.check_available()
         result = self.transport.post("register", self.key, {"guest_key": self.guest_key})
         if result.get("ok") is not True:
             raise OSError("Online-Relay konnte die Lobby nicht registrieren.")
@@ -149,13 +179,28 @@ class HostRelay:
 
     def handle(self, item):
         ident = checked_id(item["id"])
+        box = item["payload"]["box"]
         try:
-            value = self.session.guest_request(item["payload"])
-            return {"id": ident, "result": value}
+            message = json.loads(online_crypto.unseal(self.payload_key, box, request_aad(self.room_id)))
+            now = time.time()
+            # Freshness window and nonce fingerprint prevent replay of a valid
+            # encrypted message in a live host session. Core also checks run/rev.
+            if type(message.get("ts")) is not int or abs(now - message["ts"]) > 60:
+                raise ValueError("Uhren prüfen: Online-Nachricht ist veraltet.")
+            fingerprint = hashlib.sha256(box.encode("ascii")).hexdigest()
+            self.seen = {k:v for k,v in self.seen.items() if v > now - 120}
+            if fingerprint in self.seen or len(self.seen) >= 4096:
+                raise ValueError("Wiederholte Online-Nachricht abgelehnt.")
+            self.seen[fingerprint] = now
+            value = self.session.guest_request(message["payload"])
+            response = {"result": value}
         except SessionChanged as exc:
-            return {"id": ident, "error": str(exc), "session_changed": True}
+            response = {"error": str(exc), "session_changed": True}
         except (PermissionError, ValueError, KeyError, TypeError, OSError) as exc:
-            return {"id": ident, "error": str(exc) or "Lobby-Anfrage abgelehnt."}
+            response = {"error": str(exc) or "Lobby-Anfrage abgelehnt."}
+        if not isinstance(box, str):
+            return {"id": ident, "error": "invalid box"}
+        return {"id": ident, "box": online_crypto.seal(self.payload_key, encode(response), response_aad(self.room_id, box))}
 
     def _loop(self):
         answer = None
