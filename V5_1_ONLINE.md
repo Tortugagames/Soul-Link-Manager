@@ -9,7 +9,7 @@
 
 ## One-time deployment (owner only)
 
-Browser-only option: Cloudflare Dashboard → Workers & Pages → Create application → import existing GitHub repository Tortugagames/Soul-Link-Manager. Choose production branch develop/v5.1-online, root directory relay, Worker name soul-link-relay, empty build command, deploy command npx wrangler deploy. Choose Workers Free only and disable unnecessary preview builds. Check the generated workers.dev address and /health. No Node installation needed on the player PCs.
+Browser-only option: Cloudflare Dashboard → Workers & Pages → Create application → import existing GitHub repository Tortugagames/Soul-Link-Manager. Choose production branch develop/v5.1-online, root directory /, Worker name soul-link-relay, empty build command, deploy command npx wrangler deploy --config relay/wrangler.toml. Choose Workers Free only and disable unnecessary preview builds. Check the generated workers.dev address and /health. No Node installation needed on the player PCs.
 
 CLI alternative:
 1. Create a Cloudflare account on the **Workers Free** plan. Do not select paid plans or enable paid services.
@@ -26,3 +26,6 @@ CLI alternative:
 - Windows native AES-GCM known-answer vector, ciphertext tampering, two-player encrypted relay mock, persisted code/reconnect, no LAN exposure on failed setup, replay, Node relay routing/credential persistence, actual V4.6.3 and V5.0.0 updater migration checks added. CI results must be verified; no real public endpoint tested yet.
 
 - Online deletion notices survive an offline guest and relay outage; the host retains a local retry journal until the encrypted tombstone is acknowledged. Old relay origins are retained for deletion notices even if a lobby switches back to LAN.
+
+## Mandatory release checklist after Cloudflare is connected to main
+Every release, including UI-only changes and bug fixes, must verify Windows regression tests, persistent lobby/save compatibility, updater manifest and the Cloudflare production deployment of the released commit. Check the public /health endpoint and perform online host/join, synchronization, reconnect and deletion smoke tests with isolated test data. Report actual results and any unavailable checks; do not mark the release fully verified if a check is outstanding. Keep Workers Free and no paid fallback. After the initial online acceptance test and V5.1 promotion, switch the production branch to main and keep builds enabled.
