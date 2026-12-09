@@ -27,3 +27,14 @@ jobs:
         run: python checks/legacy_update.py ee636e7fa08d4b04e2d11792eb7f58cea5dbff76 5.0.0
       - name: Test relay routing locally
         run: node --test relay/worker.test.mjs
+  public-relay:
+    if: github.ref == 'refs/heads/develop/v5.1-online'
+    runs-on: windows-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Real public HTTPS lobby smoke test
+        run: python checks/online_smoke.py

@@ -29,3 +29,6 @@ CLI alternative:
 
 ## Mandatory release checklist after Cloudflare is connected to main
 Every release, including UI-only changes and bug fixes, must verify Windows regression tests, persistent lobby/save compatibility, updater manifest and the Cloudflare production deployment of the released commit. Check the public /health endpoint and perform online host/join, synchronization, reconnect and deletion smoke tests with isolated test data. Report actual results and any unavailable checks; do not mark the release fully verified if a check is outstanding. Keep Workers Free and no paid fallback. After the initial online acceptance test and V5.1 promotion, switch the production branch to main and keep builds enabled.
+
+## Public relay deployment
+Owner reports successful deployment at https://soul-link-relay.emulatoruser1337.workers.dev. This origin is the default for fresh installations, with optional local override. A separate Windows CI job exercises real HTTPS with disposable synthetic data, including encrypted join, snapshots, persistence, reconnect, and deletion. It does not open Azahar or any actual game files. The deployed service remains on the development branch until release and branch switch.

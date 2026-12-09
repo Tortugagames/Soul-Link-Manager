@@ -1,0 +1,93 @@
+"""Actual HTTPS test, with random synthetic lobby and no emulator access."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import time
+from urllib.request import urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+import core
+from v5_runtime import Runtime, DEFAULT_RELAY
+
+def require(condition, label):
+    if not condition:
+        raise AssertionError(label)
+    print("PASS:", label, flush=True)
+
+def health():
+    with urlopen(DEFAULT_RELAY + "/health", timeout=10) as response:
+        return json.load(response)
+
+def stop_host(host):
+    relay = host.online_relay
+    host.close()
+    if relay and relay.thread:
+        relay.thread.join(20)
+        if relay.thread.is_alive():
+            raise RuntimeError("Host poll did not stop")
+
+def snap(ident, name, species, badges):
+    return dict(source="live", mons=[dict(id=ident, species=species, name=name,
+                location=12, origin="wild", party=True, hp=20, maxhp=20,
+                level=5, shiny=False)], badges=badges)
+
+def host_action(host, kind, **fields):
+    state = host.session.state
+    return host.session.action(0, dict(kind=kind, rev=state["rev"],
+                               run_token=state["run_token"], **fields))
+
+def main():
+    require(health() == {"service":"soul-link-relay","protocol":1}, "Public HTTPS health")
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        host, guest = Runtime(root/"host"), Runtime(root/"guest")
+        state = core.fresh(4)
+        state["seeded"] = [True, True]
+        row = host.store.create("Automated synthetic test", state)
+        lid = row["id"]
+        try:
+            host.host(lid, "Test Host", online_url=DEFAULT_RELAY)
+            code = host.server.token
+            env = guest.join(code, "Test Guest")
+            require(env["state"]["connected"] == [True, True], "Encrypted code-only online join")
+            host.session.presence(0, True, True, seed_exists=True)
+            guest.client.heartbeat(game=True, seed_exists=True)
+            host_action(host, "snapshot", snapshot=snap("a"*24,"Pikachu",25,3))
+            guest.client.heartbeat(game=True, seed_exists=True)
+            env = guest.client.action("snapshot", snapshot=snap("b"*24,"Glumanda",4,2))
+            require(env["ready"] and env["state"]["badges"] == [3,2], "Fresh two-player synchronization")
+            require(len(env["state"]["pairs"]) == 1, "Soul Link pair")
+            host_action(host,"status",index=0,status="Tot",cause="Synthetic test")
+            env = guest.client.heartbeat(game=True, seed_exists=True)
+            require(env["state"]["pairs"][0]["status"] == "Tot", "Graveyard synchronization")
+            token = env["state"]["run_token"]
+            guest.close()
+            stop_host(host)
+            host = Runtime(root/"host")
+            guest = Runtime(root/"guest")
+            host.host(lid,"Test Host")
+            env = guest.join(code,"Test Guest",lobby_id=lid)
+            require(env["state"]["run_token"] == token and env["state"]["run"] == 4, "Persistent online reconnect")
+            require(env["state"]["pairs"][0]["status"] == "Tot" and not env["ready"], "Persisted death and fresh-data gate")
+            guest.close()
+            stop_host(host)
+            require(host.delete(lid), "Host offline deletion acknowledged by real relay")
+            try:
+                guest.join(code, "Test Guest", lobby_id=lid)
+            except FileNotFoundError:
+                print("PASS: Offline guest deletion notification",flush=True)
+            else:
+                raise AssertionError("Guest did not receive deletion notice")
+        finally:
+            guest.close()
+            stop_host(host)
+            try:
+                host.record(lid)
+            except FileNotFoundError:
+                pass
+            else:
+                host.delete(lid)
+
+if __name__ == "__main__":
+    main()

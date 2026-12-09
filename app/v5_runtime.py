@@ -13,6 +13,8 @@ from game_profiles import GameProfiles
 from seed_participant import SeedParticipant
 import online
 
+DEFAULT_RELAY = "https://soul-link-relay.emulatoruser1337.workers.dev"
+
 
 class Runtime:
     def __init__(self, data_root, *, profiles=None):
@@ -30,7 +32,7 @@ class Runtime:
 
     def relay_setting(self):
         path = self.root / 'relay-origin.json'
-        return online.origin(_read(path)['url']) if path.exists() else ''
+        return online.origin(_read(path)['url']) if path.exists() else DEFAULT_RELAY
 
     def set_relay_setting(self, url):
         url = online.origin(url)

@@ -181,3 +181,12 @@ class OnlineRuntimeTests(unittest.TestCase):
         self.assertTrue(self.host.flush_online_deletions())
         with self.assertRaises(FileNotFoundError): self.guest.join(code,"Guest",lobby_id=self.record["id"])
         with self.assertRaises(FileNotFoundError): self.guest.record(self.record["id"])
+
+
+class DefaultRelayTests(unittest.TestCase):
+    def test_default_and_local_override(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rt = Runtime(folder)
+            self.assertEqual(rt.relay_setting(), "https://soul-link-relay.emulatoruser1337.workers.dev")
+            rt.set_relay_setting("https://alternate.example.workers.dev")
+            self.assertEqual(Runtime(folder).relay_setting(), "https://alternate.example.workers.dev")
