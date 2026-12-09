@@ -1,0 +1,89 @@
+// Soul Link Manager free-tier relay. No persistent game data and no logs.
+// The local host remains authoritative. Deploy ONLY on Workers Free.
+import { DurableObject } from "cloudflare:workers";
+
+const MAX = 2 * 1024 * 1024 + 65536;
+const HEX = /^[0-9a-f]{64}$/;
+const ID = /^[0-9a-f]{32}$/;
+const json = (body, status = 200) => Response.json(body, {status, headers:{"Cache-Control":"no-store"}});
+const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+function equal(a,b) {
+  if(typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff=0; for(let i=0;i<a.length;i++) diff |= a.charCodeAt(i)^b.charCodeAt(i);
+  return diff===0;
+}
+async function body(req) {
+  const size=Number(req.headers.get("content-length")||0);
+  if(size>MAX) throw Error("too large");
+  const reader=req.body?.getReader();
+  if(!reader) throw Error("missing body");
+  let length=0; const chunks=[];
+  while(true){const {done,value}=await reader.read();if(done)break;length+=value.length;
+    if(length>MAX){await reader.cancel();throw Error("too large");}chunks.push(value);}
+  const raw=new Uint8Array(length);let off=0;
+  for(const chunk of chunks){raw.set(chunk,off);off+=chunk.length;}
+  const value=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
+  if(!value||typeof value!=="object"||Array.isArray(value))throw Error("invalid body");
+  return value;
+}
+export default {
+  async fetch(req,env) {
+    const path=new URL(req.url).pathname;
+    if(req.method==="GET"&&path==="/health")return json({service:"soul-link-relay",protocol:1});
+    const m=/^\/v1\/([0-9a-f]{32})\/(register|host|guest)$/.exec(path);
+    if(!m||req.method!=="POST")return json({error:"not found"},404);
+    return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(req);
+  }
+};
+export class Room extends DurableObject {
+  constructor(ctx,env) {
+    super(ctx,env);this.host=null;this.guest=null;this.last=0;this.pending=null;this.polling=false;
+  }
+  async fetch(req) {
+    const path=new URL(req.url).pathname.split("/").pop();
+    const key=(req.headers.get("authorization")||"").replace(/^Bearer /,"");
+    if(!HEX.test(key))return json({error:"unauthorized"},403);
+    let data;try{data=await body(req);}catch{return json({error:"invalid request"},400);}
+    if(path==="register"||path==="host"){
+      if(!HEX.test(data.guest_key))return json({error:"invalid key"},400);
+      if(this.host&&!equal(this.host,key))return json({error:"unauthorized"},403);
+      if(this.guest&&!equal(this.guest,data.guest_key))return json({error:"unauthorized"},403);
+      this.host=key;this.guest=data.guest_key;this.last=Date.now();
+      if(path==="register")return json({ok:true});
+      if(this.polling)return json({error:"host busy"},409);
+      const a=data.answer;
+      if(a&&this.pending&&a.id===this.pending.id&&this.pending.sent&&!this.pending.answer){
+        this.pending.answer=a;
+      }
+      this.polling=true;
+      try{
+        const until=Date.now()+6500;
+        while(Date.now()<until){
+          if(this.pending&&!this.pending.sent){
+            this.pending.sent=true;
+            return json({request:{id:this.pending.id,payload:this.pending.payload}});
+          }
+          await wait(100);
+        }
+        return json({request:null});
+      }finally{this.polling=false;this.last=Date.now();}
+    }
+    if(path!=="guest"||!this.guest||!equal(this.guest,key))return json({error:"host unavailable"},403);
+    if(Date.now()-this.last>20000)return json({error:"host offline"},409);
+    if(this.pending)return json({error:"request in flight"},409);
+    if(data.protocol!==50)return json({error:"protocol mismatch"},400);
+    const id=crypto.randomUUID().replaceAll("-","");
+    const item={id,payload:data,sent:false,answer:null};this.pending=item;
+    try{
+      const until=Date.now()+12000;
+      while(Date.now()<until){
+        if(item.answer){
+          const {id:ignored,...result}=item.answer;
+          return json(result);
+        }
+        await wait(100);
+      }
+      return json({error:"host timeout"},409);
+    }finally{if(this.pending===item)this.pending=null;}
+  }
+}

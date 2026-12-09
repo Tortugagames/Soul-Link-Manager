@@ -1,0 +1,12 @@
+name = "soul-link-relay"
+main = "worker.js"
+compatibility_date = "2026-04-07"
+workers_dev = true
+[observability]
+enabled = false
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
