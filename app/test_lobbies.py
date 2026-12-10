@@ -131,3 +131,51 @@ class SharedSeedTests(unittest.TestCase):
         for p in (0, 1): job = seed_report(job, p, "prepared")
         for p in (0, 1): job = seed_report(job, p, "installed")
         self.assertEqual(commit_seed_job(state, job)["run"], 1)
+
+
+class LobbyDeathStatisticsTests(unittest.TestCase):
+    def commit(self, state):
+        state["connected"] = [True, True]
+        state["game"] = [False, False]
+        job = start_seed_job(state)
+        for phase in ("prepared", "installed"):
+            for p in (0,1): job = seed_report(job,p,phase)
+        return commit_seed_job(state,job)
+
+    def test_existing_lobby_and_multiple_runs(self):
+        state = core.fresh(3)
+        state.pop("archived_deaths"); state.pop("death_stats_from")
+        state["seeded"] = [True, True]
+        state["pairs"] = [dict(mons=["A","B"],status="Tot",death_player=1),
+                          dict(mons=["C","D"],status="Tot",death_player=0),
+                          dict(mons=["E","F"],status="Tot",death_player=None),
+                          dict(mons=["G",""],status="Tot",death_player=0),
+                          dict(mons=["H","I"],status="Box",death_player=None)]
+        self.assertEqual(core.death_statistics(state), ([1,1,1],[1,1,1]))
+        new = self.commit(state)
+        self.assertEqual(new["death_stats_from"],3)
+        self.assertEqual(core.death_statistics(new), ([1,1,1],[0,0,0]))
+        self.assertEqual(new["pairs"],[])
+        new["pairs"] = [dict(mons=["J","K"],status="Tot",death_player=1)]
+        self.assertEqual(core.death_statistics(new), ([1,2,1],[0,1,0]))
+        later = self.commit(new)
+        self.assertEqual(core.death_statistics(later), ([1,2,1],[0,0,0]))
+        self.assertEqual(later["death_stats_from"],3)
+        self.assertEqual(core.death_statistics(core.fresh()), ([0,0,0],[0,0,0]))
+
+    def test_corrected_auto_death_not_archived(self):
+        state = core.fresh()
+        state["seeded"] = [True, True]
+        state["pairs"] = [dict(mons=["A","B"],status="Tot",death_player=0,cause="K. o. automatisch erkannt")]
+        state = core.apply(state,dict(kind="correct_death",player=0,index=0))
+        self.assertEqual(core.death_statistics(self.commit(state)),([0,0,0],[0,0,0]))
+
+    def test_failed_seed_preserves_statistics(self):
+        state=core.fresh()
+        state["connected"]=[True,True]
+        state["pairs"]=[dict(mons=["A","B"],status="Tot",death_player=0)]
+        before=copy.deepcopy(state)
+        job=seed_report(start_seed_job(state),0,"failed")
+        with self.assertRaises(ValueError):commit_seed_job(state,job)
+        self.assertEqual(state,before)
+        self.assertEqual(core.death_statistics(state),([1,0,0],[1,0,0]))

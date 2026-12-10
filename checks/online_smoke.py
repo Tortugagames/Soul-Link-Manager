@@ -79,6 +79,13 @@ def main():
             env = guest.join(code,"Test Guest",lobby_id=lid)
             require(env["state"]["run_token"] == token and env["state"]["run"] == 4, "Persistent online reconnect")
             require(env["state"]["pairs"][0]["status"] == "Tot" and not env["ready"], "Persisted death and fresh-data gate")
+            host.session.presence(0, True, False, seed_exists=True)
+            guest.client.heartbeat(game=False, seed_exists=True)
+            job=host.session.begin_seed()["seed_job"]
+            for phase in ("prepared","installed"):
+                host.session.report_seed(0,job["id"],phase)
+                env=guest.client.report_seed(job["id"],phase)
+            require(core.death_statistics(env["state"]) == ([1,0,0],[0,0,0]), "Lobby-wide death count after shared seed commit")
             guest.close()
             stop_host(host)
             require(host.delete(lid), "Host offline deletion acknowledged by real relay")

@@ -606,14 +606,22 @@ class App(V5LobbyMixin,SimulatorMixin):
         self.pair_tree=PairList(b,self);self.pair_tree.pack(fill='x',pady=5);self.pair_tree.sync(self.s)
         self.actionrow(b,[('Encounter eintragen',self.encounter,True),('Ins Team',lambda:self.status('Team'),False),('In die Box',lambda:self.status('Box'),False),('Paar gestorben',lambda:self.status('Tot'),False),('Eintrag korrigieren',self.correct_pair,False),('Herkunft / Zuordnung',self.assign_pair,False)])
     def build_stats(self):
-        s=lobbies.fresh_view(self.s) if (getattr(self,'v5_id',None) or getattr(self,'v5_sim',None)) else self.s; dead=[x for x in s['pairs'] if core.visible_pair(x,True)]; counts=[sum(x.get('death_player')==i for x in dead) for i in range(2)]
-        self.metrics([('Versuche',str(s['run']),'Insgesamt',None),('Fangpaare',str(sum(all(x['mons']) and x['status']!='Verloren' for x in s['pairs'])),'Aktueller Run',None),('Verlorene Paare',str(len(dead)),'Aktueller Run',C['danger'])])
-        b=self.section('Aktueller Run','Vergangene Runs werden nicht gespeichert.')
-        for i in range(2):
-            info=s['live'][i] or {}; played=info.get('playtime');n=counts[i]
+        persistent=bool(getattr(self,'v5_id',None) or getattr(self,'v5_sim',None))
+        s=lobbies.fresh_view(self.s) if persistent else self.s
+        totals,counts=core.death_statistics(s)
+        if not persistent:totals=counts[:]
+        self.metrics([('Versuche',str(s['run']),'Insgesamt',None),('Fangpaare',str(sum(all(x['mons']) and x['status']!='Verloren' for x in s['pairs'])),'Aktueller Run',None),('Verlorene Paare',str(sum(totals)),'Gesamte Lobby' if persistent else 'Aktueller Run',C['danger'])])
+        b=self.section('Gesamte Lobby' if persistent else 'Aktueller Run','Todesfälle pro Spieler · alle erfassten Runs' if persistent else 'Todesfälle pro Spieler')
+        if persistent and s.get('death_stats_from',s['run'])>1:
+            label(b,f"Historie ab Run {s.get('death_stats_from',s['run'])}; frühere Runs wurden nicht gespeichert.",10,muted=True,wraplength=620).pack(fill='x',pady=(0,5))
+        for i in range(2 if not totals[2] else 3):
+            info=(s['live'][i] or {}) if i<2 else {}; played=info.get('playtime');n=totals[i]
             panel=Card(b,fill=C['row'],padding=13,radius=14,minheight=86);panel.pack(fill='x',pady=4);row=panel.body
-            top=tk.Frame(row,bg=C['row']);top.pack(fill='x');label(top,s['players'][i],13,bold=True).pack(side='left');label(top,duration(played)+' Spielzeit (gespeichert)' if played is not None else 'Keine Spielzeit verfügbar',10,muted=True,wraplength=220).pack(side='right')
-            line=tk.Frame(row,bg=C['row']);line.pack(fill='x',pady=(7,0));label(line,f'{n} '+('Tod' if n==1 else 'Tode'),12,bold=True).pack(side='right')
+            top=tk.Frame(row,bg=C['row']);top.pack(fill='x');label(top,s['players'][i] if i<2 else 'Nicht zugeordnet',13,bold=True).pack(side='left')
+            if i<2:label(top,duration(played)+' Spielzeit (gespeichert)' if played is not None else 'Keine Spielzeit verfügbar',10,muted=True,wraplength=220).pack(side='right')
+            line=tk.Frame(row,bg=C['row']);line.pack(fill='x',pady=(7,0))
+            if persistent:label(line,f'Dieser Run: {counts[i]}',10,muted=True).pack(side='right',padx=(12,0))
+            label(line,f'{n} '+('Tod' if n==1 else 'Tode'),12,bold=True).pack(side='right')
             marks=tk.Canvas(line,height=28,bg=C['row'],highlightthickness=0,bd=0);marks.pack(side='left',fill='x',expand=True,padx=(0,14));marks.bind('<Configure>',lambda e,n=n:self.draw_tally(e.widget,n))
     @staticmethod
     def draw_tally(c,n):
@@ -1225,7 +1233,7 @@ class App(V5LobbyMixin,SimulatorMixin):
         elif self.page in ('pairs','grave'):
             self.pair_tree.sync(n)
         elif self.page=='lobby' and (n['seeded']!=prev['seeded'] or n['run_token']!=prev['run_token'] or n['players']!=prev['players'] or n['connected']!=prev['connected'] or n['game']!=prev['game'] or n.get('generating')!=prev.get('generating') or n.get('seed_exists')!=prev.get('seed_exists')):self.show('lobby')
-        elif self.page in ('overview','stats','grave','live') and (any(n.get(k)!=prev.get(k) for k in ('run','pairs','badges','players','ready','live') if self.page in ('stats','live') or k!='live') or (self.page=='overview' and [(x or {}).get('badges') is not None for x in n['live']]!=[(x or {}).get('badges') is not None for x in prev['live']])):
+        elif self.page in ('overview','stats','grave','live') and (any(n.get(k)!=prev.get(k) for k in ('run','pairs','badges','players','ready','live','archived_deaths','death_stats_from') if self.page in ('stats','live') or k!='live') or (self.page=='overview' and [(x or {}).get('badges') is not None for x in n['live']]!=[(x or {}).get('badges') is not None for x in prev['live']])):
             old=self.canvas.yview()[0]; self.show(self.page); self.root.update_idletasks(); self.canvas.yview_moveto(old)
         if self.simulation:self.refresh_bot_controls()
         if ready and n['run_token']==prev['run_token']:

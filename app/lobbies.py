@@ -324,6 +324,10 @@ def commit_seed_job(state, job):
     import core
     initial = state["run"] == 1 and not any(state["seeded"]) and not state["pairs"] and not any(state["badges"])
     result = core.fresh(state["run"] if initial else state["run"] + 1)
+    # Archive only after both installations committed, never during prepare/rollback.
+    result["archived_deaths"] = (list(state.get("archived_deaths", [0,0,0])) if initial
+                                 else core.death_statistics(state)[0])
+    result["death_stats_from"] = state.get("death_stats_from", state["run"])
     result["players"] = list(state["players"])
     result["connected"] = list(state["connected"])
     result["seeded"] = [True, True]

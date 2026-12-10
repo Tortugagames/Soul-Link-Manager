@@ -43,6 +43,8 @@ def fresh(n=1):
         'ready': [False, False],
         'pairs': [],
         'history': [], # compatibility with older clients; always empty
+        'archived_deaths': [0,0,0], # player 1, player 2, unattributed; completed runs only
+        'death_stats_from': n, # earliest run covered by these counters
         'seeded': [False,False],
         'generating': [False,False],
         'seed_exists': [None,None],
@@ -133,6 +135,19 @@ def complete_pair(row):
 
 def visible_pair(row,grave=False):
     return complete_pair(row) and ((row['status']=='Tot')==grave) and row['status']!='Verloren'
+
+def death_statistics(s):
+    """Totals for complete lost Soul Links, retaining the existing attribution rule."""
+    current = [0,0,0]
+    for row in s['pairs']:
+        mons = row.get('mons')
+        if not isinstance(mons, list) or len(mons) != 2 or not visible_pair(row, True):
+            continue
+        player = row.get('death_player')
+        current[player if type(player) is int and player in (0,1) else 2] += 1
+    archived = s.get('archived_deaths', [0,0,0])
+    return [a+b for a,b in zip(archived,current)], current
+
 
 def snapshot(s,p,snap):
     from live import pair_area

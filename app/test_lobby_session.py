@@ -102,6 +102,29 @@ class LobbyNetworkTests(unittest.TestCase):
         self.assertEqual(self.session.state["pairs"][0]["status"], "Tot")
         self.assertEqual(self.session.state["players"][1], "Renamed")
 
+    def test_death_totals_survive_seed_commit_and_guest_reconnect(self):
+        self.session.presence(0, True, True, seed_exists=True)
+        self.client.heartbeat(game=True, seed_exists=True)
+        self.host_action("snapshot", snapshot=snap(mon("a"*24,"Host")))
+        self.client.heartbeat(game=True, seed_exists=True)
+        self.client.action("snapshot", snapshot=snap(mon("b"*24,"Guest")))
+        self.client.action("status", index=0, status="Tot", cause="Test")
+        self.session.presence(0, True, False, seed_exists=True)
+        self.client.heartbeat(game=False,seed_exists=True)
+        job=self.session.begin_seed()["seed_job"]
+        for phase in ("prepared","installed"):
+            self.session.report_seed(0,job["id"],phase)
+            env=self.client.report_seed(job["id"],phase)
+        self.assertEqual(core.death_statistics(env["state"]),([0,1,0],[0,0,0]))
+        self.client.report_seed(job["id"],"installed")
+        self.stop_server()
+        self.start_server()
+        self.client=LobbyClient(self.guest,self.endpoint)
+        env=self.client.connect("Renamed",lobby_id=self.record["id"])
+        self.assertEqual(core.death_statistics(env["state"]),([0,1,0],[0,0,0]))
+        self.assertEqual(core.death_statistics(self.guest.load(self.record["id"])["state"]),([0,1,0],[0,0,0]))
+        self.assertEqual(core.death_statistics(self.host.load(self.record["id"])["state"]),([0,1,0],[0,0,0]))
+
     def test_joint_seed_and_idempotent_reports(self):
         job = self.session.begin_seed()["seed_job"]
         self.session.report_seed(0, job["id"], "prepared")
