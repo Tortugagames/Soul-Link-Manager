@@ -7,11 +7,13 @@ import base64
 import hashlib
 import hmac
 import json
+import os
+import ssl
 import re
 import threading
 import time
 from urllib.parse import urlsplit
-from urllib.request import Request, build_opener, ProxyHandler
+from urllib.request import Request, build_opener, ProxyHandler, HTTPSHandler
 from urllib.error import HTTPError, URLError
 
 from lobby_session import LobbyClient, SessionChanged, PROTOCOL, LIMIT, _NoRedirect
@@ -87,11 +89,24 @@ def deletion_box(row):
     return online_crypto.seal(payload_key(row['id'], row['invite']), encode(value), deletion_aad(row['id']))
 
 
+def relay_opener():
+    # Use the Windows certificate chain engine, including native chain building.
+    # No global monkeypatch, insecure fallback, proxy change or pip dependency.
+    if os.name == 'nt':
+        from online_tls import SSLContext
+        context = SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    else:
+        context = ssl.create_default_context()
+    if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
+        raise RuntimeError('Unsichere HTTPS-Konfiguration abgelehnt.')
+    return build_opener(ProxyHandler({}), _NoRedirect(), HTTPSHandler(context=context))
+
+
 class RelayTransport:
     def __init__(self, url, lobby_id):
         self.url = origin(url)
         self.lobby_id = checked_id(lobby_id)
-        self.opener = build_opener(ProxyHandler({}), _NoRedirect())
+        self.opener = relay_opener()
 
     def post(self, route, key, payload, timeout=16):
         data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -112,6 +127,8 @@ class RelayTransport:
                 raise ValueError("Online-Lobby-Code ungültig oder Host noch nicht verfügbar.") from exc
             raise OSError("Online-Relay antwortet nicht korrekt (HTTP %s)." % exc.code) from exc
         except (URLError, TimeoutError) as exc:
+            if isinstance(getattr(exc, "reason", exc), ssl.SSLCertVerificationError):
+                raise OSError("Online-Relay: Windows-Zertifikatsprüfung fehlgeschlagen. Datum, Uhrzeit und Windows-Updates prüfen.") from exc
             raise OSError("Online-Relay nicht erreichbar oder Host offline.") from exc
         if len(raw) > MAX_WIRE:
             raise ValueError("Online-Relay-Antwort zu groß.")

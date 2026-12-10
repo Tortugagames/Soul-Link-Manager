@@ -190,3 +190,53 @@ class DefaultRelayTests(unittest.TestCase):
             self.assertEqual(rt.relay_setting(), "https://soul-link-relay.emulatoruser1337.workers.dev")
             rt.set_relay_setting("https://alternate.example.workers.dev")
             self.assertEqual(Runtime(folder).relay_setting(), "https://alternate.example.workers.dev")
+
+
+@unittest.skipUnless(os.name == "nt", "Windows native certificate engine")
+class RelayTLSTests(unittest.TestCase):
+    def test_native_context_is_scoped_and_verifies(self):
+        import ssl
+        import urllib.request
+        import online_tls
+        original = ssl.SSLContext
+        opener = online.relay_opener()
+        handler = next(h for h in opener.handlers if isinstance(h, urllib.request.HTTPSHandler))
+        self.assertIsInstance(handler._context, online_tls.SSLContext)
+        self.assertEqual(handler._context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(handler._context.check_hostname)
+        self.assertIs(ssl.SSLContext, original)
+        self.assertIsInstance(online.RelayTransport("https://example.workers.dev", "a"*32).opener, urllib.request.OpenerDirector)
+
+    def test_native_engine_rejects_untrusted_self_signed_certificate(self):
+        import ssl
+        import online_tls
+        # Public certificate of a disposable self-signed localhost test fixture.
+        cert = base64.b64decode("""MIIDHzCCAgegAwIBAgIUW/0RGbMTDUsECqMjsLolPqmuDn0wDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIxMDAwNDkwNVoXDTM2MTIw
+NzAwNDkwNVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAqSZm5TtS+DLX+jY4cf+4fOJvVZ7yHCrybnziwI3Agwb+
+MlbZqdwYR5GpXl1cfWo249nHbJBpqty3JqO95dyOgmUtGpVTJwi1lbBS1ktVAnbk
+ESNwnRrj+EScz33UWfq0umSrmbvncG7oyk4E+iUqAE9RE3humnyNtMlhhoTHwswg
+/VlhAQgGn9K8QlgqQZ/jor55Apmhe58TB0okhAGOXslihMZam4KNmsueAS1+/iew
+RCeykMVE5sukqxZkH6ic5vOAoU7yJJK1nRhtBOx4DUHFMqUWJ5gA6MHIE85upHMN
+mQig8JtgSQA6kzEYpm1lVaMYgDrKrjP6tsdXltXG0wIDAQABo2kwZzAdBgNVHQ4E
+FgQUEZRrUcJV+4CVqewMvqE96S6ri+kwHwYDVR0jBBgwFoAUEZRrUcJV+4CVqewM
+vqE96S6ri+kwDwYDVR0TAQH/BAUwAwEB/zAUBgNVHREEDTALgglsb2NhbGhvc3Qw
+DQYJKoZIhvcNAQELBQADggEBAGL1dGmwO+zJ8Lk4slrvVcgoAOR6codOB5N186a3
+0M3kPTVWnt9fkRYYdCXYfHYpoxa8USdcfo7DPx9Ne9zrk8igPQ69YopEbsenfDwN
+Xy/TOAx/24lo9V+TuJXZ9UiI4YHVSWAtu1P85RntZIuKl1EPrW6mAweXpQ1XvOND
+Hztf/AP/swHb5wPix7LxGHz2vWRKeBvIWGBy/pxzwzXXAUANaLaOPgNs+GywzGyf
+mpwrzvJOQA1k88NJyiOlHrHUA2gHuFRAuJgSgBOIeePN8GRGp3vtR2Pqgixr/dBo
+uYm9HiPPksLxMC6nK9l0hZTafo1FDZm/G7b8pIbkJuKzATA=""")
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            online_tls._verify_peercerts_impl(ctx, [cert], "localhost")
+
+    def test_certificate_failure_is_not_retried_insecurely(self):
+        import ssl
+        from urllib.error import URLError
+        transport = online.RelayTransport("https://example.workers.dev", "a"*32)
+        with patch.object(transport.opener, "open", side_effect=URLError(ssl.SSLCertVerificationError("expired"))) as attempt:
+            with self.assertRaisesRegex(OSError, "Zertifikatsprüfung"):
+                transport.post("register", "b"*64, {})
+            self.assertEqual(attempt.call_count, 1)

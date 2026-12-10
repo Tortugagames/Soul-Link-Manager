@@ -5,7 +5,7 @@ import base64, hashlib, json, logging, os, re, secrets, shutil, subprocess, sys,
 from pathlib import Path
 from version import VERSION, REPOSITORY, BRANCH
 ROOT=Path(__file__).resolve().parent.parent
-REQUIRED={'manager.py','core.py','engine.py','startsave.py','localdata.py','updater.py','version.py','desktop.py','design.py','live.py','lobbies.py','lobby_session.py','game_profiles.py','seed_transaction.py','seed_participant.py','v5_runtime.py','v5_ui.py','v5_simulator.py','online.py','online_crypto.py'}
+REQUIRED={'manager.py','core.py','engine.py','startsave.py','localdata.py','updater.py','version.py','desktop.py','design.py','live.py','lobbies.py','lobby_session.py','game_profiles.py','seed_transaction.py','seed_participant.py','v5_runtime.py','v5_ui.py','v5_simulator.py','online.py','online_crypto.py','online_tls.py'}
 MAX_FILE=8*1024*1024
 MAX_TOTAL=30*1024*1024
 API_REFRESH=180 # 2 unauthenticated API requests per 3 minutes, plus installation

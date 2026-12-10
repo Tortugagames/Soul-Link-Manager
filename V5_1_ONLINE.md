@@ -35,3 +35,6 @@ Owner reports successful deployment at https://soul-link-relay.emulatoruser1337.
 
 ## Production setup confirmed
 The owner confirmed that Cloudflare production is now connected to main with a successful build. V5.1.0 was promoted to main after 186 passing Windows tests and the successful real public HTTPS smoke test (run 48403917508). The release workflow now runs on main too: it requires the Cloudflare check for the exact production commit before the public relay smoke test. Missing/failed deployment checks fail closed. Keep all Cloudflare builds enabled, including documentation-only releases. Real two-PC Azahar testing remains manual.
+
+## V5.1.1 certificate hotfix
+Windows Python OpenSSL rejected the relay certificate on a player's Windows 10 PC, while Schannel and the player's truststore test succeeded. The relay now uses a bundled MIT-licensed Windows-only truststore v0.10.5 implementation (no pip required, no global TLS patch, no insecure fallback). Wire protocol, invite format, Cloudflare Worker and persisted game/lobby data remain unchanged. The production smoke test uses the same opener. Actual Windows 10 peer join still needs manual confirmation.

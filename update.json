@@ -1,13 +1,13 @@
 {
-  "version": "5.1.0",
+  "version": "5.1.1",
   "files": {
     "manager.py": "46ae9bdaa838664e08343d3aae280fa431248b9dba718b284f30e7a017780c3d",
     "core.py": "93efdce727dd0b0f29db401bcd6e6a848ab118b7dd0ee8cdc09ecc1a2a422a47",
     "engine.py": "f3c97cb02c3a38b7acf5f1ef7af179aa11e40638cd232ac28d00186bc128746a",
     "startsave.py": "c7c02936018f837714ec131c5dc972e671df6bdad19f7f989f11c60750df778c",
     "localdata.py": "048aca171dec011f5143ba4cc0e1fd9794e5adc39907895bc1eac98924006354",
-    "updater.py": "b315d49422257f48acd85f9687f064461163c2f5675cb0b2cdae56bad6a33b90",
-    "version.py": "2878e009d6734b4f765e4e8dbb3707b9cdd9a4ae403ea78cf692e9500f52b2b3",
+    "updater.py": "eebffd8d0b85c5797ad14f61f637883b8ff4cf1f58431f3b4c0ffb9e6622568f",
+    "version.py": "8fefc580343cf31542f932cd2808700a88f2ce36a2fcb11c6ebe13de2a691bd8",
     "desktop.py": "faff4da5be9d5aea780d97b8fe58db814fa8d32b4be2aba3c4e5db7a53191ee8",
     "design.py": "601cbb3d103a52625e905c26bbada3d7560af5d95a08f435906c3026ee7728a6",
     "live.py": "2e4fca131648cc562dcf7fe777309481c8aeea9fc3fb1f1b25bf80c41f9705ec",
@@ -19,7 +19,8 @@
     "v5_runtime.py": "4be6aacf87c18fad29cc21946ed19a25951ac59e15380b4a785e5afeb764c86c",
     "v5_ui.py": "050f0d3c0e1eabde34b2764dcc55a2fd30dc9033f4c7a126c0f1a4cdb435c470",
     "v5_simulator.py": "8b6f9e968ed611b35352d46c2afc82f104093f59340d8ca65f7a46fccda183f2",
-    "online.py": "14352127edbad946a2f23fc083e00f166d72ce04759ed5a45f3ad85d78f76981",
-    "online_crypto.py": "8972a97a734ac7a3d3fc0dfe0b6879ca56567a3f50902e5b1717053d17e84723"
+    "online.py": "b9f4a25f45952095b16ea977d5fe952e71359aecbd627163ccd8f655f320793e",
+    "online_crypto.py": "8972a97a734ac7a3d3fc0dfe0b6879ca56567a3f50902e5b1717053d17e84723",
+    "online_tls.py": "b1e07f47a47e032f2ddd55222accfe05fcc9defb764b530dda54a9f2c41e00fc"
   }
 }
