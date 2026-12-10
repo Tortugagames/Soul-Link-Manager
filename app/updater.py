@@ -1,7 +1,7 @@
 """Public GitHub version manifest. Download and verify code only, then restart.
 No configs, saves, ROMs, cheats or statistics are included in the update.
 """
-import base64, hashlib, json, logging, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.request, urllib.parse
+import base64, hashlib, json, logging, os, re, secrets, shutil, ssl, subprocess, sys, tempfile, time, urllib.request, urllib.parse
 from pathlib import Path
 from version import VERSION, REPOSITORY, BRANCH
 ROOT=Path(__file__).resolve().parent.parent
@@ -20,6 +20,19 @@ def base_url(repo=REPOSITORY,branch=BRANCH):
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repo) or not re.fullmatch(r'[A-Za-z0-9_.-]+',branch): raise ValueError('Ungültige GitHub-Adresse.')
     return f'https://raw.githubusercontent.com/{repo}/{branch}/'
 
+def download_context():
+    # Lazy import: the standalone swap helper never downloads anything.
+    # Preserve the platform's trusted roots and hostname checks, without a
+    # global SSL monkeypatch or a fallback that skips verification.
+    if os.name == 'nt':
+        from online_tls import SSLContext
+        context = SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    else:
+        context = ssl.create_default_context()
+    if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
+        raise RuntimeError('Unsichere HTTPS-Konfiguration abgelehnt.')
+    return context
+
 def fetch(url, limit=MAX_FILE):
     host=urllib.parse.urlsplit(url).hostname
     if host not in ('raw.githubusercontent.com','api.github.com') or not url.startswith('https://'):
@@ -28,7 +41,7 @@ def fetch(url, limit=MAX_FILE):
     headers={'User-Agent':'SoulLinkManager-Updater','Cache-Control':'no-cache, no-store, max-age=0','Pragma':'no-cache'}
     if host=='api.github.com':headers['Accept']='application/vnd.github+json'
     req=urllib.request.Request(url,headers=headers)
-    with urllib.request.urlopen(req,timeout=12) as r:
+    with urllib.request.urlopen(req,timeout=12,context=download_context()) as r:
         target=urllib.parse.urlsplit(r.geturl())
         if target.scheme!='https' or target.hostname!=host:raise ValueError('Unerwartete Downloadadresse.')
         b=r.read(limit+1)

@@ -29,6 +29,8 @@ jobs:
         run: python checks/legacy_update.py ee636e7fa08d4b04e2d11792eb7f58cea5dbff76 5.0.0
       - name: Verify actual V5.1.0 updater to V5.1.1
         run: python checks/legacy_update.py 3f90c87dee75c60e1c33bb6f5cfc6dd4227f8848 5.1.0
+      - name: Verify actual V5.1.1 updater to V5.1.2
+        run: python checks/legacy_update.py 1b104c05d23d41e528fa1d68dbdf08904a591294 5.1.1
       - name: Test relay routing locally
         run: node --test relay/worker.test.mjs
   public-relay:
@@ -45,5 +47,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python checks/wait_cloudflare.py
+      - name: Verify actual HTTPS updater downloads from GitHub
+        if: github.ref == 'refs/heads/main'
+        run: python checks/github_https.py
       - name: Real public HTTPS lobby smoke test
         run: python checks/online_smoke.py

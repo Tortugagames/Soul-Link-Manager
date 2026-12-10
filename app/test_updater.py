@@ -54,7 +54,10 @@ class UpdateTests(unittest.TestCase):
             def __exit__(self,*args):pass
             def geturl(self):return urls[-1]
             def read(self,n):return b'abc'
-        def request(req,timeout):
+        def request(req,timeout,context):
+            import ssl
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertTrue(context.check_hostname)
             urls.append(req.full_url)
             self.assertIn('no-cache',req.get_header('Cache-control'))
             return Response()
@@ -62,6 +65,22 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(updater.fetch(updater.base_url()+'update.json'),b'abc')
             self.assertEqual(updater.fetch(updater.base_url()+'update.json'),b'abc')
         self.assertNotEqual(urls[0],urls[1]);self.assertTrue(all('?slm=' in u for u in urls))
+    @unittest.skipUnless(os.name == 'nt', 'Windows native certificate engine')
+    def test_native_download_context(self):
+        import ssl, online_tls
+        original = ssl.SSLContext
+        ctx = updater.download_context()
+        self.assertIsInstance(ctx, online_tls.SSLContext)
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(ctx.check_hostname)
+        self.assertIs(ssl.SSLContext, original)
+    def test_download_certificate_error_fails_closed(self):
+        import ssl, urllib.error
+        err = urllib.error.URLError(ssl.SSLCertVerificationError('untrusted'))
+        with patch.object(updater.urllib.request, 'urlopen', side_effect=err) as call:
+            with self.assertRaises(urllib.error.URLError):
+                updater.fetch(updater.base_url()+'update.json')
+            self.assertEqual(call.call_count, 1)
     def fake_github(self, *, stale_raw=False, corrupt_raw=False, corrupt_api=False):
         commit='a'*40
         seen=[]
