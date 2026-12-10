@@ -36,10 +36,10 @@ def stop_host(host):
         if relay.thread.is_alive():
             raise RuntimeError("Host poll did not stop")
 
-def snap(ident, name, species, badges):
+def snap(ident, name, species, badges, held_item=234):
     return dict(source="live", mons=[dict(id=ident, species=species, name=name,
                 location=12, origin="wild", party=True, hp=20, maxhp=20,
-                level=5, shiny=False)], badges=badges)
+                level=5, shiny=False, held_item=held_item)], badges=badges)
 
 def host_action(host, kind, **fields):
     state = host.session.state
@@ -64,9 +64,10 @@ def main():
             guest.client.heartbeat(game=True, seed_exists=True)
             host_action(host, "snapshot", snapshot=snap("a"*24,"Pikachu",25,3))
             guest.client.heartbeat(game=True, seed_exists=True)
-            env = guest.client.action("snapshot", snapshot=snap("b"*24,"Glumanda",4,2))
+            env = guest.client.action("snapshot", snapshot=snap("b"*24,"Glumanda",4,2,158))
             require(env["ready"] and env["state"]["badges"] == [3,2], "Fresh two-player synchronization")
             require(len(env["state"]["pairs"]) == 1, "Soul Link pair")
+            require([info["mons"][0]["held_item"] for info in env["state"]["live"]] == [234,158], "Both held items synchronized over public relay")
             host_action(host,"status",index=0,status="Tot",cause="Synthetic test")
             env = guest.client.heartbeat(game=True, seed_exists=True)
             require(env["state"]["pairs"][0]["status"] == "Tot", "Graveyard synchronization")

@@ -6,9 +6,9 @@ from test_manager import synthetic_save
 # Independent reference encryption permutation table (PKHeX BlockPosition + inverse).
 PERM=('0123','0132','0213','0312','0231','0321','1023','1032','2013','3012','2031','3021','1203','1302','2103','3102','2301','3201','1230','1320','2130','3120','2310','3210')
 INV=(0,1,2,4,3,5,6,7,12,18,13,19,8,10,14,20,16,22,9,11,15,21,17,23)
-def fixture(sv=0,species=25,hp=17,location=12,party=True,ec_low=1234,pid=0x9a8b7c6d,metlevel=5,ball=4,memory=1):
+def fixture(sv=0,species=25,hp=17,location=12,party=True,ec_low=1234,pid=0x9a8b7c6d,metlevel=5,ball=4,memory=1,held_item=0):
     ec=(sv<<13)|ec_low; raw=bytearray(260)
-    struct.pack_into('<I',raw,0,ec);struct.pack_into('<H',raw,8,species);struct.pack_into('<I',raw,12,0x87654321);struct.pack_into('<I',raw,0x18,pid)
+    struct.pack_into('<I',raw,0,ec);struct.pack_into('<H',raw,8,species);struct.pack_into('<H',raw,0x0a,held_item);struct.pack_into('<I',raw,12,0x87654321);struct.pack_into('<I',raw,0x18,pid)
     raw[0x40:0x40+12]='Pika12'.encode('utf-16-le');struct.pack_into('<H',raw,0xda,location);raw[0xdf]=25;raw[0xdd]=metlevel;raw[0xdc]=ball;raw[0xcd]=memory
     struct.pack_into('<H',raw,6,sum(struct.unpack('<112H',raw[8:232]))&0xffff)
     raw[0xec]=15;struct.pack_into('<HH',raw,0xf0,hp,30)
@@ -28,6 +28,25 @@ class DecodeTests(unittest.TestCase):
         for sv in range(32):
             with self.subTest(sv=sv):
                 m=live.decode(fixture(sv),party=True);self.assertEqual((m['species'],m['name'],m['location'],m['level'],m['hp'],m['maxhp']),(25,'Pika12',12,15,17,30))
+    def test_held_item_all_shuffle_values(self):
+        for sv in range(32):
+            with self.subTest(sv=sv):
+                self.assertEqual(live.decode(fixture(sv,held_item=234),party=True)['held_item'],234)
+        self.assertEqual(live.decode(fixture(7,held_item=158),party=True,separated=True)['held_item'],158)
+        self.assertEqual(live.decode(fixture(),party=True)['held_item'],0)
+        self.assertEqual(live.item_info(234),('Überreste','leftovers'))
+        self.assertEqual(live.item_info(158),('Tsitrubeere','sitrus-berry'))
+        self.assertEqual(live.item_info(0),('Kein Item',None))
+        self.assertEqual(live.item_info(None),('Item unbekannt',None))
+        self.assertEqual(live.item_info(65535),('Item #65535',None))
+
+    def test_item_sprite_path(self):
+        with patch.object(live,'_sprite_download',return_value=b'png') as fetch:
+            self.assertEqual(live.item_sprite(234),b'png')
+            fetch.assert_called_once_with('items/leftovers.png')
+            with self.assertRaises(ValueError):live.item_sprite(0)
+            self.assertEqual(fetch.call_count,1)
+
     def test_corrupt(self):
         b=bytearray(fixture(3));b[100]^=1
         with self.assertRaises(ValueError):live.decode(b,party=True)
@@ -52,6 +71,44 @@ class DecodeTests(unittest.TestCase):
             with self.assertRaises(ValueError):r.read(live.PARTY+232,112)
 
 class StateTests(unittest.TestCase):
+    def test_optional_held_item_updates_and_legacy_snapshot(self):
+        s=started(); data=sample()
+        data['mons'][0]['held_item']=234
+        s=snap(s,0,data)
+        self.assertEqual(s['live'][0]['mons'][0]['held_item'],234)
+        self.assertEqual(s['observations'][0]['a'*24]['held_item'],234)
+        data['mons'][0]['held_item']=0
+        s=snap(s,0,data)
+        self.assertEqual(s['live'][0]['mons'][0]['held_item'],0)
+        for bad in (None,True,-1,65536,'234'):
+            data['mons'][0]['held_item']=bad
+            s=snap(s,0,data)
+            self.assertNotIn('held_item',s['live'][0]['mons'][0])
+        s=snap(s,0,sample())
+        self.assertNotIn('held_item',s['live'][0]['mons'][0])
+        self.assertEqual(len(s['pairs']),1)
+
+    def test_fifth_team_pair_is_observed_not_rejected_or_deleted(self):
+        s=started()
+        def five(p):
+            mons=[sample(id=f'{p*10+i+1:024x}',area=area,name=f'P{p}-{i}')['mons'][0]
+                  for i,area in enumerate((12,16,20,28,34))]
+            return dict(source='live',mons=mons,badges=1)
+        a,b=five(0),five(1)
+        s=snap(s,0,a);s=snap(s,1,b)
+        self.assertEqual(sum(row['status']=='Team' for row in s['pairs']),5)
+        self.assertEqual(len(s['pairs']),5)
+        a['mons'][-1].update(party=False,hp=None,maxhp=None,level=None)
+        s=snap(s,0,a)
+        self.assertEqual(sum(row['status']=='Team' for row in s['pairs']),4)
+        self.assertEqual(s['pairs'][-1]['status'],'Box')
+        with self.assertRaisesRegex(ValueError,'Teamlimit'):
+            op(s,'status',0,index=4,status='Team')
+        self.assertEqual(len(s['pairs']),5)
+        self.assertEqual(sum(row['status']=='Tot' for row in s['pairs']),0)
+        s=snap(s,0,five(0))
+        self.assertEqual(sum(row['status']=='Team' for row in s['pairs']),5)
+
     def test_pair_and_death(self):
         s=started();s=snap(s,0,sample());s=snap(s,1,sample(id='b'*24,name='B',species=26));self.assertEqual(s['pairs'][0]['status'],'Team');s=snap(s,0,sample(hp=0));self.assertEqual(s['pairs'][0]['status'],'Tot');s=snap(s,0,sample(hp=10));self.assertEqual(s['pairs'][0]['status'],'Tot')
     def test_evolution(self):

@@ -588,12 +588,65 @@ class App(V5LobbyMixin,SimulatorMixin):
         s=lobbies.fresh_view(self.s) if (getattr(self,'v5_id',None) or getattr(self,'v5_sim',None)) else self.s; team=sum(x['status']=='Team' for x in s['pairs']); deaths=sum(core.visible_pair(x,True) for x in s['pairs']); limit=6 if min(s['badges'])>=8 else 4
         badge_known=[True,True] if not (getattr(self,'v5_id',None) or getattr(self,'v5_sim',None)) else [type((info or {}).get('badges')) is int for info in s['live']]
         label(self.content,'DEINE CHALLENGE',9,muted=True,bold=True).pack(fill='x',pady=(0,4)); label(self.content,f'Run #{s["run"]:02d}',26,bold=True).pack(fill='x',pady=(0,14))
-        self.metrics([('Orden',f'{min(8,min(s["badges"]))} / 8' if all(badge_known) else '– / 8','Gemeinsam',None),('Level-Cap',str(core.CAPS[min(9,min(s["badges"]))]) if all(badge_known) and min(s['badges'])<10 else '–','Vereinbarte Regel',None),('Teampaare',f'{team} / {limit}','Dokumentiert',None),('Verlorene Paare',str(deaths),'Aktueller Run',C['danger'])])
+        self.metrics([('Orden',f'{min(8,min(s["badges"]))} / 8' if all(badge_known) else '– / 8','Gemeinsam',None),('Level-Cap',str(core.CAPS[min(9,min(s["badges"]))]) if all(badge_known) and min(s['badges'])<10 else '–','Vereinbarte Regel',None),('Teampaare',f'{team} / {limit}','Limit überschritten · in die Box' if team>limit else 'Dokumentiert',C['danger'] if team>limit else None),('Verlorene Paare',str(deaths),'Aktueller Run',C['danger'])])
+        self.build_overview_teams(s)
         b=self.section('Euer Fortschritt','Automatisch erkannt · bei Bedarf manuell ergänzen.')
         for i in range(2):
             f=tk.Frame(b,bg=C['card']); f.pack(fill='x',pady=(5,8)); label(f,s['players'][i],12,bold=True).pack(side='left'); label(f,(f'{s["badges"][i]} / 10 Meilensteine' if badge_known[i] else 'Orden noch nicht eingelesen')+'  ·  '+('Bereit' if s['ready'][i] else 'Nicht bereit'),10,muted=True).pack(side='right'); bar=tk.Canvas(b,bg=C['card'],height=12,highlightthickness=0); bar.pack(fill='x',pady=(0,8)); bar.bind('<Configure>',lambda e,n=s['badges'][i] if badge_known[i] else 0:self.progress_segments(e.widget,n))
         self.actionrow(b,[('Fortschritt eintragen',self.progress,False),('Bereit umschalten',lambda:self.act('ready'),False)])
         self.elapsed=label(b,'',10,muted=True); self.elapsed.pack(fill='x',pady=(14,0)); self.tick_label()
+    def build_overview_teams(self,s):
+        b=self.section('Pokémon-Team','Je sechs Teamplätze · KP und getragenes Item aus dem Spiel.')
+        board=tk.Frame(b,bg=C['card']);board.pack(fill='x')
+        self.overview_team_slots=[];self.overview_team_sources=[]
+        for p in range(2):
+            board.columnconfigure(p,weight=1,uniform='overview-player')
+            panel=tk.Frame(board,bg=C['card']);panel.grid(row=0,column=p,sticky='nsew',padx=(0,8) if p==0 else (8,0))
+            heading=label(panel,s['players'][p],13,bold=True,wraplength=300);heading.configure(anchor='center',justify='center');heading.pack(fill='x')
+            source=label(panel,'',9,muted=True);source.configure(anchor='center');source.pack(fill='x',pady=(2,6));self.overview_team_sources.append(source)
+            grid=tk.Frame(panel,bg=C['card']);grid.pack(fill='x')
+            for col in range(2):grid.columnconfigure(col,weight=1,uniform='overview-slot')
+            slots=[]
+            for j in range(6):
+                cell=Card(grid,fill=C['row'],padding=7,radius=13,minheight=146);cell.grid(row=j//2,column=j%2,sticky='nsew',padx=3,pady=3)
+                body=cell.body
+                art=tk.Frame(body,bg=C['row'],height=48);art.pack(fill='x');art.pack_propagate(False)
+                sprite=label(art,'–',16,muted=True);sprite.configure(anchor='center');sprite.pack(fill='both',expand=True)
+                name=label(body,'',10,bold=True,wraplength=150);name.configure(anchor='center',justify='center');name.pack(fill='x')
+                hp=label(body,'',9,muted=True);hp.configure(anchor='center');hp.pack(fill='x',pady=(2,0))
+                bar=ttk.Progressbar(body,maximum=1,value=0);bar.pack(fill='x',pady=(3,3))
+                itemrow=tk.Frame(body,bg=C['row']);itemrow.pack(fill='x')
+                itembox=tk.Frame(itemrow,bg=C['row'],width=30,height=30);itembox.pack(side='left');itembox.pack_propagate(False)
+                itemicon=label(itembox,'',9,muted=True);itemicon.configure(anchor='center');itemicon.pack(fill='both',expand=True)
+                itemtext=label(itemrow,'',9,muted=True,wraplength=130);itemtext.pack(side='left',fill='x',expand=True,padx=(2,0))
+                slots.append(dict(cell=cell,sprite=sprite,name=name,hp=hp,bar=bar,itemicon=itemicon,itemtext=itemtext,sprite_key=None,item_key=None))
+            self.overview_team_slots.append(slots)
+        self.sync_overview_teams(s)
+
+    def sync_overview_teams(self,s):
+        # Keep widgets and images alive when only HP/level/item changes. A
+        # party reorder never reuses a stale asynchronous sprite response.
+        for p,slots in enumerate(self.overview_team_slots):
+            info=s['live'][p] or {}
+            party=[m for m in info.get('mons',[]) if m.get('party')][:6]
+            self.overview_team_sources[p].configure(text=f'{len(party)} / 6 · '+('Live' if info.get('source')=='live' else 'Gespeichert' if info.get('source')=='save' else 'Keine Daten'))
+            for j,slot in enumerate(slots):
+                mon=party[j] if j<len(party) else None
+                species=mon['species'] if mon else None
+                if slot['sprite_key']!=species:
+                    slot['sprite_key']=species;target=slot['sprite'];target._slm_sprite_key=species;target.configure(image='',text='–')
+                    if species:self.load_sprite(species,target,small=True)
+                slot['name'].configure(text=f"{mon['name']} · Lv. {mon['level']}" if mon else 'Freier Platz')
+                hp,maxhp=(mon['hp'],mon['maxhp']) if mon else (0,1)
+                slot['hp'].configure(text=f'{hp} / {maxhp} KP' if mon else '– KP',fg=C['danger'] if mon and hp==0 else C['muted'])
+                slot['bar'].configure(maximum=max(1,maxhp),value=hp)
+                held=mon.get('held_item') if mon else None
+                title,slug=live.item_info(held)
+                key=('item',held) if mon and slug else None
+                if slot['item_key']!=key:
+                    slot['item_key']=key;target=slot['itemicon'];target._slm_sprite_key=key;target.configure(image='',text='')
+                    if key:self.load_sprite(key,target)
+                slot['itemtext'].configure(text=title if mon else '–')
     def progress_segments(self,canvas,value):
         canvas.delete('all'); w=canvas.winfo_width(); step=w/10
         for i in range(10):rounded(canvas,i*step+1,2,(i+1)*step-4,10,4,fill=C['red'] if i<value else C['edge'],outline='')
@@ -656,8 +709,9 @@ class App(V5LobbyMixin,SimulatorMixin):
         self.actionrow(b,[('Soul Links öffnen',lambda:self.show('pairs'),False)])
 
     def load_sprite(self,species,widget,small=False):
+        widget._slm_sprite_key=species
         def apply_sprite(target,image,small):
-            if not target.winfo_exists():return
+            if not target.winfo_exists() or getattr(target,'_slm_sprite_key',None)!=species:return
             if small=='large':
                 if species not in self.large_sprites:self.large_sprites[species]=image.zoom(3,3).subsample(2,2)
                 image=self.large_sprites[species]
@@ -680,7 +734,7 @@ class App(V5LobbyMixin,SimulatorMixin):
             except tk.TclError:self.sprite_retry[species]=time.monotonic()+60
         def fail(e):
             self.sprite_pending.pop(species,None);self.sprite_retry[species]=time.monotonic()+60
-        self.worker(lambda:live.sprite(species),done,fail)
+        self.worker(lambda:live.item_sprite(species[1]) if isinstance(species,tuple) and species[0]=='item' else live.sprite(species),done,fail)
 
     def live_tick(self):
         self.root.after(1200,self.live_tick)
@@ -1235,6 +1289,8 @@ class App(V5LobbyMixin,SimulatorMixin):
         elif self.page=='lobby' and (n['seeded']!=prev['seeded'] or n['run_token']!=prev['run_token'] or n['players']!=prev['players'] or n['connected']!=prev['connected'] or n['game']!=prev['game'] or n.get('generating')!=prev.get('generating') or n.get('seed_exists')!=prev.get('seed_exists')):self.show('lobby')
         elif self.page in ('overview','stats','grave','live') and (any(n.get(k)!=prev.get(k) for k in ('run','pairs','badges','players','ready','live','archived_deaths','death_stats_from') if self.page in ('stats','live') or k!='live') or (self.page=='overview' and [(x or {}).get('badges') is not None for x in n['live']]!=[(x or {}).get('badges') is not None for x in prev['live']])):
             old=self.canvas.yview()[0]; self.show(self.page); self.root.update_idletasks(); self.canvas.yview_moveto(old)
+        elif self.page=='overview' and n.get('live')!=prev.get('live'):
+            self.sync_overview_teams(n)
         if self.simulation:self.refresh_bot_controls()
         if ready and n['run_token']==prev['run_token']:
             known={x['area'] for x in prev['pairs'] if core.visible_pair(x,True)}; new=[x['area'] for x in n['pairs'] if core.visible_pair(x,True) and x['area'] not in known]

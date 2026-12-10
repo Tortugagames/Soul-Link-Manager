@@ -172,7 +172,11 @@ def snapshot(s,p,snap):
         origin=m.get('origin','unknown'); origin=origin if origin in ('wild','gift','starter','unknown') else 'unknown'
         previous=obs.get(ident)
         if previous and previous.get('origin') in ('wild','gift','starter'):origin=previous['origin']
+        held=m.get('held_item')
         m=dict(id=ident,species=species,name=name,location=loc,origin=origin,party=party,hp=hp if party else None,maxhp=maxhp if party else None,level=level if party else None,shiny=m.get('shiny') is True)
+        # Optional, read-only party metadata. Older peers and malformed optional
+        # values must never invalidate otherwise valid Pokémon snapshots.
+        if party and type(held)==int and 0<=held<=65535:m['held_item']=held
         clean.append(m); previous=obs.get(ident)
         row=next((x for x in s['pairs'] if x.get('ids',[None,None])[p]==ident),None)
         if row is None:

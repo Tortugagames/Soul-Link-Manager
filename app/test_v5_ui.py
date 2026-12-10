@@ -107,6 +107,22 @@ class V5DesktopSmokeTests(unittest.TestCase):
                 app.v5_sim_game(1, True)
                 self.assertTrue(app.lobby_ready())
                 app.show("overview")
+                self.assertEqual([len(x) for x in app.overview_team_slots],[6,6])
+                slot=app.overview_team_slots[0][0]
+                self.assertIn("Pikachu",slot["name"].cget("text"))
+                self.assertEqual(app.overview_team_slots[0][5]["name"].cget("text"),"Freier Platz")
+                import copy
+                updated=copy.deepcopy(app.s)
+                updated["live"][0]["mons"][0].update(hp=3,held_item=234)
+                app.accept(updated)
+                self.assertIs(app.overview_team_slots[0][0],slot)
+                self.assertTrue(slot["hp"].cget("text").startswith("3 / "))
+                self.assertEqual(slot["itemtext"].cget("text"),"Überreste")
+                app.load_sprite.assert_any_call(("item",234),slot["itemicon"])
+                updated=copy.deepcopy(app.s)
+                updated["live"][0]["mons"][0]["held_item"]=0
+                app.accept(updated)
+                self.assertEqual(slot["itemtext"].cget("text"),"Kein Item")
                 app.show("live")
                 app.show("stats")
                 app.v5_sim_stop()
