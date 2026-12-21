@@ -1,3 +1,12 @@
+# V5.1.6 – Level-Cap Seed-Kompatibilität
+
+- Hotfix für neu randomisierte Seeds mit anderem Main-Code-Gesamthash.
+  Statt eines identischen Gesamt-Hashes prüft die Beta den vollständigen
+  Speicherlayout-Fingerabdruck, sieben konkrete XP-Funktionssignaturen,
+  den freien Codebereich und weiterhin den exakten Battle-CRO-Fingerabdruck.
+  Nicht kompatible ROM-Varianten werden weiterhin vor dem Austausch abgelehnt.
+  Bestehende Lobbys und Spielstände bleiben unverändert.
+
 # V5.1.5 – optionales natives Level-Cap (Beta)
 
 - Im Randomizer **Kampf-EP-Limit in neuen Seed einbauen (Beta)** aktivieren.
@@ -5,7 +14,7 @@
   ausgeschaltet. Sie benötigt weder den Manager während des Spiels, noch RPC,
   Cloudflare oder eine Änderung des Lobby-Protokolls.
 - Unterstützt den getesteten Pokémon-Y-1.0-Build bei identischem Main-Code-
-  und DllBattle-Fingerabdruck. Normale Seed-Erstellung bleibt ohne die Option
+  und DllBattle-Fingerabdruck (ab V5.1.6 alternativ kompatible Main-Code-Signaturen). Normale Seed-Erstellung bleibt ohne die Option
   unverändert. Bei einem nicht unterstützten Seed bricht die Vorbereitung
   vor dem Austausch von ROM und Spielstand ab; es wird kein ungepatchter Seed
   unter einer aktivierten Level-Cap-Option installiert.

@@ -254,8 +254,8 @@ def build_test_copy(source,destination,module_name,edits,*,expected_module_sha25
 
 """Experimental, original ARMv6 A32 battle XP grant limiter for the observed Y build.
 
-Only a locally owned, exactly fingerprinted seed may be patched with this
-research hook. Nothing runs in the manager. Badge address is an experimental
+Only a locally owned seed with the verified code layout and compatible
+XP-helper signatures may be patched with this research hook. Nothing runs in the manager. Badge address is an experimental
 candidate, not independently verified across restarts. Eight badges currently
 select cap 65; post-E4/Champion, Rare Candies and daycare are not implemented.
 """
@@ -270,6 +270,27 @@ HOOK = 0x726B8
 CAP_EXIT_DELTA = 0x260
 MAIN_SHA = 'e55db1272a5a717518af86d85c2ea63a694ce1a0ab7bae55939321813b291e88'
 CRO_SHA = '9c07a3342dfba4adfc3569271d65fe9fad88f1e271d5ba650179377e60d0a5a1'
+# Main executable layout of the tested Pokémon Y 1.0 revision. Full-code
+# SHA is not a suitable seed identity: UPR can alter unrelated code/data
+# per generated seed. The exact battle CRO hash remains mandatory.
+MAIN_LAYOUT = (
+    (0x00100000, 1084, 4439772),  # text
+    (0x0053C000, 106, 432708),   # rodata
+    (0x005A6000, 69, 278720),    # data
+)
+MAIN_CODE_SIZE = 0x4EB000
+# Hashes (not copied game instructions) of verified live function windows
+# from the award diagnostic. Absolute locations, lengths and hashes anchor
+# the precise helper calling convention and the XP path used by the hook.
+MAIN_SIGNATURES = (
+    (0x00167DB0, 0x68, '2f661bb730bc8102f1f5ebdaac7b9cf0e5e700e7850fea4d2c7a6ba16e0ac720', 'growth context'),
+    (0x00167F98, 0x1C, 'a9c52defc1b6a56f11924b62ab5e71d6b6a16be10569955f52fdc579a593f502', 'growth threshold'),
+    (0x0039D6E8, 0x5C, '7401502d53a0d1528db4c923699f59e6b7d6e7b90c5e5eb63030b3b3d4f83371', 'XP setter'),
+    (0x00174C0C, 0xC0, 'b509eaeffba7972dc680872ecb60e3a5875425bfa67d55078a1abf8a5d52e911', 'species/form lookup'),
+    (0x00175C78, 0x80, '9e4ee81a41b68a5583f4e8833e4c57f9cf983c651cb7421f1f71f0e55a8f1920', 'species property table'),
+    (0x00175FEC, 0x74, 'cfd03162a52f5f135524dfdefa0929b8a9bfe4307106f1028ce161d571cd7735', 'growth cache lookup'),
+    (0x00174DD8, 0x34, 'd9ebf757364410d9a2f678b09ee12c6517f365dcb77725013df5a951da6f361e', 'growth cache setter'),
+)
 CAPS = (12,25,32,34,37,42,48,59,65)
 
 
@@ -396,14 +417,34 @@ def cro_edits(module):
     return [Edit(HOOK,original,new)]
 
 
-def patch_main_code(code,segment_size,segment_pages):
-    import hashlib
-    if hashlib.sha256(code).hexdigest()!=MAIN_SHA:
-        raise ValueError('main code fingerprint differs from diagnosed test seed')
+def verify_main_compatibility(code, layout):
+    """Match the supported executable ABI without requiring the same seed.
+
+    The exact diagnosed full hash is accepted. For a different full hash,
+    every observed XP-path window must match at its original address, and
+    every segment and the allocated image length must match the tested
+    revision. No wildcard searches or guessed offsets are used.
+    """
+    if tuple(layout)!=MAIN_LAYOUT or len(code)!=MAIN_CODE_SIZE:
+        raise ValueError('Hauptcode-Speicherlayout passt nicht zu Pokémon Y 1.0')
+    if hashlib.sha256(code).hexdigest()==MAIN_SHA:
+        return
+    mismatches=[]
+    for addr,n,expected,name in MAIN_SIGNATURES:
+        offset=addr-MAIN_BASE
+        if not 0<=offset<offset+n<=MAIN_LAYOUT[0][2] or hashlib.sha256(code[offset:offset+n]).hexdigest()!=expected:
+            mismatches.append(f'{name} (0x{addr:08X})')
+    if mismatches:
+        raise ValueError('Hauptcode-EP-Signaturen abweichend: '+', '.join(mismatches))
+    print('Level-Cap: kompatibler neuer Seed (EP-Code und Speicherlayout verifiziert).',flush=True)
+
+
+def patch_main_code(code,segment_size,segment_pages,*,layout):
     offset=STUB-MAIN_BASE
     payload=cap_stub()
     if segment_size!=offset or segment_pages*4096!=0x43c000 or offset+len(payload)>segment_pages*4096:
         raise ValueError('main text padding does not match')
+    verify_main_compatibility(code,layout)
     if any(code[offset:segment_pages*4096]):
         raise ValueError('main text padding is nonzero')
     return code[:offset]+payload+code[offset+len(payload):],offset+len(payload)
@@ -527,7 +568,8 @@ def prepare_exefs(f,t):
     code=decode_blz(old[MEDIA:MEDIA+n])
     addr,pages,size=struct.unpack_from('<III',exheader,0x10)
     if addr!=0x100000:raise ValueError('main text address mismatch')
-    new_code,new_text_size=patch_main_code(code,size,pages)
+    layout=tuple(struct.unpack_from('<III',exheader,p) for p in (0x10,0x20,0x30))
+    new_code,new_text_size=patch_main_code(code,size,pages,layout=layout)
     if len(code)!=len(new_code):raise ValueError('main code segment layout changed')
     start_next=entries[1][0] if len(entries)>1 else es-MEDIA
     delta=align(max(0,len(new_code)-start_next),0x1000)

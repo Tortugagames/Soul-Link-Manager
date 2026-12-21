@@ -232,9 +232,66 @@ class HookTests(unittest.TestCase):
             self.assertEqual(cpu.read(cpu.r[7]),100)
     def test_output_fits_observed_text_tail(self):
         self.assertLessEqual(len(cap_stub()),292)
+    def compatible_fixture(self):
+        # Original synthetic bytes, not any game instructions.
+        code=bytearray(MAIN_CODE_SIZE)
+        signatures=[]
+        for i,(addr,n,_,name) in enumerate(MAIN_SIGNATURES,1):
+            offset=addr-MAIN_BASE
+            sample=bytes((j*17+i)%256 for j in range(n))
+            code[offset:offset+n]=sample
+            signatures.append((addr,n,hashlib.sha256(sample).hexdigest(),name))
+        return code,tuple(signatures)
+
+    def test_new_seed_with_unrelated_randomization_is_accepted(self):
+        code,sigs=self.compatible_fixture()
+        original_hash=hashlib.sha256(code).hexdigest()
+        code[0x100]=0x4a
+        code[MAIN_LAYOUT[0][1]*4096+0x100]=0x9b
+        self.assertNotEqual(hashlib.sha256(code).hexdigest(),original_hash)
+        with unittest.mock.patch('levelcap.MAIN_SIGNATURES',sigs),unittest.mock.patch('levelcap.MAIN_SHA',original_hash):
+            before=bytes(code)
+            out,new_size=patch_main_code(before,MAIN_LAYOUT[0][2],MAIN_LAYOUT[0][1],layout=MAIN_LAYOUT)
+        i=STUB-MAIN_BASE
+        stub=cap_stub()
+        self.assertEqual(len(out),len(before))
+        self.assertEqual(new_size,i+len(stub))
+        self.assertEqual(out[:i],before[:i])
+        self.assertEqual(out[i:i+len(stub)],stub)
+        self.assertEqual(out[i+len(stub):],before[i+len(stub):])
+
+    def test_modified_xp_helper_rejects_new_seed(self):
+        code,sigs=self.compatible_fixture()
+        with unittest.mock.patch('levelcap.MAIN_SIGNATURES',sigs):
+            for addr,n,_,name in sigs:
+                with self.subTest(helper=name):
+                    off=addr-MAIN_BASE
+                    code[off+n-1]^=1
+                    with self.assertRaisesRegex(ValueError,'EP-Signaturen abweichend'):
+                        patch_main_code(bytes(code),MAIN_LAYOUT[0][2],MAIN_LAYOUT[0][1],layout=MAIN_LAYOUT)
+                    code[off+n-1]^=1
+
+    def test_incompatible_layout_or_occupied_padding_still_rejected(self):
+        code,sigs=self.compatible_fixture()
+        with unittest.mock.patch('levelcap.MAIN_SIGNATURES',sigs):
+            layout=list(MAIN_LAYOUT);layout[2]=(layout[2][0]+4096,*layout[2][1:])
+            with self.assertRaisesRegex(ValueError,'Speicherlayout'):
+                patch_main_code(bytes(code),MAIN_LAYOUT[0][2],MAIN_LAYOUT[0][1],layout=layout)
+            with self.assertRaisesRegex(ValueError,'Speicherlayout'):
+                patch_main_code(bytes(code[:-1]),MAIN_LAYOUT[0][2],MAIN_LAYOUT[0][1],layout=MAIN_LAYOUT)
+            code[STUB-MAIN_BASE+200]=1
+            with self.assertRaisesRegex(ValueError,'padding is nonzero'):
+                patch_main_code(bytes(code),MAIN_LAYOUT[0][2],MAIN_LAYOUT[0][1],layout=MAIN_LAYOUT)
+
+    def test_exact_diagnosed_hash_remains_accepted(self):
+        code=bytes(MAIN_CODE_SIZE)
+        with unittest.mock.patch('levelcap.MAIN_SHA',hashlib.sha256(code).hexdigest()):
+            out,new_size=patch_main_code(code,MAIN_LAYOUT[0][2],MAIN_LAYOUT[0][1],layout=MAIN_LAYOUT)
+            self.assertEqual(out[STUB-MAIN_BASE:new_size],cap_stub())
+
     def test_invalid_fingerprint_rejected(self):
         with self.assertRaises(ValueError):cro_edits(bytes(1024))
-        with self.assertRaises(ValueError):patch_main_code(bytes(4096),0,1)
+        with self.assertRaises(ValueError):patch_main_code(bytes(4096),0,1,layout=MAIN_LAYOUT)
 
 
 
@@ -346,6 +403,38 @@ class CXIRebuildTests(unittest.TestCase):
             self.assertFalse(z.exists())
             self.assertEqual(a.read_bytes(),src)
 
+    def test_new_randomized_code_signature_profile_builds_a_new_rom(self):
+        with tempfile.TemporaryDirectory() as td:
+            a=pathlib.Path(td)/'source.cxi';z=pathlib.Path(td)/'test.cxi'
+            src=bytearray(make_source())
+            ex=bytearray(src[512:512+0x400])
+            for i,layout in enumerate(b.MAIN_LAYOUT):
+                struct.pack_into('<III',ex,0x10+i*0x10,*layout)
+            src[512:512+0x400]=ex
+            src[0x160:0x180]=p.digest(ex)
+            a.write_bytes(src)
+            code=bytearray(b.MAIN_CODE_SIZE)
+            signatures=[]
+            for i,(addr,n,_,name) in enumerate(b.MAIN_SIGNATURES,1):
+                offset=addr-b.MAIN_BASE
+                sample=bytes((j*23+i)%256 for j in range(n))
+                code[offset:offset+n]=sample
+                signatures.append((addr,n,hashlib.sha256(sample).hexdigest(),name))
+            original_hash=hashlib.sha256(code).hexdigest()
+            code[0x100]=0x5c
+            with patch.object(b,'decode_blz',return_value=bytes(code)),patch.object(b,'MAIN_SIGNATURES',tuple(signatures)),patch.object(b,'MAIN_SHA',original_hash),patch.object(b,'cro_edits',return_value=[p.Edit(0x180,b'ABCD',b'WXYZ')]):
+                b.build_experimental_copy(a,z)
+            self.assertEqual(a.read_bytes(),src)
+            with z.open('rb') as f:
+                h=p.read_at(f,0,512)
+                eo=p.u32(h,0x1a0)*512
+                patched_code=p.read_at(f,eo+512,len(code))
+                off=b.STUB-b.MAIN_BASE
+                self.assertEqual(patched_code[:off],code[:off])
+                self.assertEqual(patched_code[off:off+len(b.cap_stub())],b.cap_stub())
+                self.assertEqual(patched_code[off+len(b.cap_stub()):],code[off+len(b.cap_stub()):])
+                t=p.tree_layout(f)
+                p.patch_hash_chain(f,t,set(range(p.ceildiv(t.size3,t.block3))),verify_only=True)
     def test_bad_input_leaves_no_copy(self):
         with tempfile.TemporaryDirectory() as td:
             a=pathlib.Path(td)/'source.cxi'

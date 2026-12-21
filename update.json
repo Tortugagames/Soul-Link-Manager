@@ -1,5 +1,5 @@
 {
-  "version": "5.1.5",
+  "version": "5.1.6",
   "files": {
     "manager.py": "175dcbde5fffa501f36a895651da822a234c34499967719c619ee2dbc8283520",
     "core.py": "a6bc672ffc955b4013a61d2f32d3c2ef23592e69dc59f88c5472f6230b88fed3",
@@ -7,7 +7,7 @@
     "startsave.py": "c7c02936018f837714ec131c5dc972e671df6bdad19f7f989f11c60750df778c",
     "localdata.py": "048aca171dec011f5143ba4cc0e1fd9794e5adc39907895bc1eac98924006354",
     "updater.py": "4e557bbd66bf95dc47a9ac85c0a440caf01af865ed8f1083598c964781e4347c",
-    "version.py": "1f687aa297c88021d54f1fd8bba8a399366e3b730f42a7f5aa855d85d29253bb",
+    "version.py": "f6901c30861e4811cc9d3ee05ade3872393cdc76da71d705e7310fa087cfd067",
     "desktop.py": "faff4da5be9d5aea780d97b8fe58db814fa8d32b4be2aba3c4e5db7a53191ee8",
     "design.py": "601cbb3d103a52625e905c26bbada3d7560af5d95a08f435906c3026ee7728a6",
     "live.py": "765496db3596849d097e9ca4437a6163d75fc2801984e0edc4bc9f4d95199b43",
@@ -22,6 +22,6 @@
     "online.py": "b9f4a25f45952095b16ea977d5fe952e71359aecbd627163ccd8f655f320793e",
     "online_crypto.py": "8972a97a734ac7a3d3fc0dfe0b6879ca56567a3f50902e5b1717053d17e84723",
     "online_tls.py": "b1e07f47a47e032f2ddd55222accfe05fcc9defb764b530dda54a9f2c41e00fc",
-    "levelcap.py": "500e1e4b7142408516c44dc25cbc4feade519a9278e7b65b60d4bac447fd5c5a"
+    "levelcap.py": "dd818f5f4073cba3da40a5ae8b72e34a773268c17d54a7dbe8b5cdaaba597255"
   }
 }
