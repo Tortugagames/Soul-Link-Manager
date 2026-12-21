@@ -72,8 +72,16 @@ def prepare_exefs(f,t):
     header=bytearray(read_at(f,0,MEDIA))
     exheader=bytearray(read_at(f,MEDIA,0x400))
     old_size=os.fstat(f.fileno()).st_size
-    if u32(header,0x104)*MEDIA!=old_size or u32(header,0x180)!=0x400:
-        raise ValueError('unsupported NCCH container size')
+    if u32(header,0x180)!=0x400:
+        raise ValueError(f'unsupported NCCH exheader size: {u32(header,0x180):#x}')
+    # UPR-ZX saveAsNCCH rebuilds ExeFS and RomFS offsets/sizes, but
+    # copies the old NCCH content-size field at 0x104 unchanged.
+    # The validated RomFS end is the logical NCCH end, not the stale
+    # field. Preserve any physical file tail outside the content.
+    if not 0<t.end<=old_size or t.end%MEDIA:
+        raise ValueError(f'invalid actual NCCH bounds: end={t.end}, file={old_size}')
+    if u32(header,0x104)*MEDIA!=t.end:
+        print(f'Randomizer-Header: korrigiere alte NCCH-Groesse ({u32(header,0x104)*MEDIA} -> {t.end} Bytes vor Patch)',flush=True)
     if digest(exheader)!=header[0x160:0x180]:
         raise ValueError('original exheader checksum mismatch')
     eo,es,hs=[u32(header,o)*MEDIA for o in (0x1a0,0x1a4,0x1a8)]
@@ -130,7 +138,7 @@ def prepare_exefs(f,t):
     set_u32(exheader,0x18,new_text_size)
     header[0x160:0x180]=digest(exheader)
     header[0x1c0:0x1e0]=digest(new_exefs[:hs])
-    set_u32(header,0x104,(old_size+delta)//MEDIA)
+    set_u32(header,0x104,(t.end+delta)//MEDIA)
     set_u32(header,0x1a4,(es+delta)//MEDIA)
     set_u32(header,0x1b0,(t.romfs+delta)//MEDIA)
     return bytes(header),bytes(exheader),eo,es,new_exefs,delta,new_code
@@ -194,7 +202,7 @@ def build_experimental_copy(source,destination):
             if os.fstat(out.fileno()).st_size!=expected_size:
                 raise ValueError('new container size mismatch')
             t=tree_layout(out)
-            if t.romfs!=old_tree.romfs+delta or t.level3!=old_tree.level3+delta:
+            if t.romfs!=old_tree.romfs+delta or t.level3!=old_tree.level3+delta or t.end!=old_tree.end+delta or u32(read_at(out,0,MEDIA),0x104)*MEDIA!=t.end:
                 raise ValueError('shifted RomFS layout mismatch')
             pos,n=locate_root_cro(out,t,'DllBattle.cro')
             if pos!=cro_pos+delta or n!=cro_len or read_at(out,pos,n)!=cro:

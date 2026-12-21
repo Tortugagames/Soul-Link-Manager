@@ -65,6 +65,47 @@ class CXIRebuildTests(unittest.TestCase):
                 off,n=p.locate_root_cro(f,t,'DllBattle.cro')
                 self.assertEqual(p.read_at(f,off+0x180,4),b'WXYZ')
                 p.patch_hash_chain(f,t,set(range(p.ceildiv(t.size3,t.block3))),verify_only=True)
+    def test_stale_upr_content_size_normalized(self):
+        for stale in (1, 0x400000, 0):
+            with self.subTest(stale=stale),tempfile.TemporaryDirectory() as td:
+                a=pathlib.Path(td)/'source.cxi';z=pathlib.Path(td)/'test.cxi'
+                src=bytearray(make_source())
+                b.set_u32(src,0x104,stale)
+                a.write_bytes(src)
+                code=bytes(0x1000)
+                with patch.object(b,'decode_blz',return_value=code),patch.object(b,'patch_main_code',return_value=(code,0x804)),patch.object(b,'cro_edits',return_value=[p.Edit(0x180,b'ABCD',b'WXYZ')]):
+                    b.build_experimental_copy(a,z)
+                with z.open('rb') as f:
+                    t=p.tree_layout(f)
+                    self.assertEqual(p.u32(p.read_at(f,0,512),0x104)*512,t.end)
+                    self.assertEqual(t.end,z.stat().st_size)
+                self.assertEqual(a.read_bytes(),src)
+
+    def test_preserve_file_tail_outside_ncch(self):
+        with tempfile.TemporaryDirectory() as td:
+            a=pathlib.Path(td)/'source.cxi';z=pathlib.Path(td)/'test.cxi'
+            tail=b'not NCCH content'
+            src=make_source()+tail;a.write_bytes(src)
+            code=bytes(0x1000)
+            with patch.object(b,'decode_blz',return_value=code),patch.object(b,'patch_main_code',return_value=(code,0x804)),patch.object(b,'cro_edits',return_value=[p.Edit(0x180,b'ABCD',b'WXYZ')]):
+                b.build_experimental_copy(a,z)
+            with z.open('rb') as f:
+                t=p.tree_layout(f)
+                self.assertEqual(p.u32(p.read_at(f,0,512),0x104)*512,t.end)
+                self.assertEqual(p.read_at(f,t.end,len(tail)),tail)
+            self.assertEqual(a.read_bytes(),src)
+
+    def test_wrong_exheader_size_still_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            a=pathlib.Path(td)/'source.cxi';z=pathlib.Path(td)/'test.cxi'
+            src=bytearray(make_source());b.set_u32(src,0x180,0x200)
+            a.write_bytes(src)
+            with patch.object(b,'cro_edits',return_value=[p.Edit(0x180,b'ABCD',b'WXYZ')]):
+                with self.assertRaisesRegex(ValueError,'exheader size'):
+                    b.build_experimental_copy(a,z)
+            self.assertFalse(z.exists())
+            self.assertEqual(a.read_bytes(),src)
+
     def test_bad_input_leaves_no_copy(self):
         with tempfile.TemporaryDirectory() as td:
             a=pathlib.Path(td)/'source.cxi'

@@ -89,3 +89,16 @@ Azahar. The independent small A32 interpreter and synthetic NCCH tests do
 not replace real-game verification. Use only a separate copy of the user's
 seed and a separate emulator profile with a copied save; do not use save
 states from the unmodified ROM. Stable main and all lobby code remain unchanged.
+
+### Test-tool compatibility hotfix
+
+The first local attempt stopped on the input NCCH's stale content size before
+creating any copy. UPR-ZX `NCCH.saveAsNCCH` updates the ExeFS and RomFS
+offsets/sizes and their superblock hashes but leaves the copied header content
+size at 0x104 unchanged. The v2 test tool now derives the input's logical end
+from the independently checked RomFS bounds, preserves any physical file tail,
+and writes the corrected content size for the new copy. Exact executable
+fingerprints, original hash checks, exheader validation and exclusive
+destination remain mandatory. Three additional test cases cover stale header
+sizes, physical tails, and refusal of wrong exheader sizes. The previous tool
+is superseded by `checks/levelcap_test_patch_v2.py`.
