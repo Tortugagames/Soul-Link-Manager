@@ -1,7 +1,7 @@
 name: V5 Windows and online release tests
 on:
   push:
-    branches: ['main', 'develop/v5-lobby', 'develop/v5.1-online']
+    branches: ['main', 'develop/v5-lobby', 'develop/v5.1-online', 'release/v5.1.5-levelcap']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,8 @@ jobs:
         run: python checks/legacy_update.py d9197429f5456af592b56ff3935259ed2ae29326 5.1.2
       - name: Verify actual V5.1.3 updater to V5.1.4
         run: python checks/legacy_update.py 0eeaf6d5b64d8e289fdf2208a349250dc896860d 5.1.3
+      - name: Verify actual V5.1.4 updater to V5.1.5
+        run: python checks/legacy_update.py 7f4969f8e8fd7cd13e3f192a2762c2a1937018f8 5.1.4
       - name: Test relay routing locally
         run: node --test relay/worker.test.mjs
   public-relay:

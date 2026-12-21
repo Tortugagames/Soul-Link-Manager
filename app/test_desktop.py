@@ -5,6 +5,20 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 class DesktopTests(unittest.TestCase):
+    def test_levelcap_preference_is_local_and_explicit(self):
+        cfg={'auto_launch':False,'level_cap':False}
+        a=SimpleNamespace(page='randomizer',cfg=cfg,level_cap_enabled=Mock())
+        a.level_cap_enabled.get.return_value=True
+        manager.App.capture_draft(a)
+        self.assertIs(cfg['level_cap'],True)
+        self.assertIs(cfg['auto_launch'],False)
+        a.level_cap_enabled.get.return_value=False
+        manager.App.capture_draft(a)
+        self.assertIs(cfg['level_cap'],False)
+        a.v5_sim=object();a.level_cap_enabled.get.return_value=True
+        manager.App.capture_draft(a)
+        self.assertIs(cfg['level_cap'],False)
+
     def test_icon(self):
         raw=base64.b64decode(desktop.ICON_DATA); self.assertEqual(struct.unpack_from('<HHH',raw), (0,1,7)); sizes=[]
         for i in range(7):

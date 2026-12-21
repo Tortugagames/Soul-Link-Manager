@@ -26,3 +26,6 @@
 
 !/app/live.py
 !/app/test_live.py
+
+!/app/levelcap.py
+!/app/test_levelcap.py

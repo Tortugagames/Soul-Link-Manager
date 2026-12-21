@@ -1,3 +1,31 @@
+# V5.1.5 – optionales natives Level-Cap (Beta)
+
+- Im Randomizer **Kampf-EP-Limit in neuen Seed einbauen (Beta)** aktivieren.
+  Die Option ist pro Spieler lokal und bei vorhandenen Einstellungen zunächst
+  ausgeschaltet. Sie benötigt weder den Manager während des Spiels, noch RPC,
+  Cloudflare oder eine Änderung des Lobby-Protokolls.
+- Unterstützt den getesteten Pokémon-Y-1.0-Build bei identischem Main-Code-
+  und DllBattle-Fingerabdruck. Normale Seed-Erstellung bleibt ohne die Option
+  unverändert. Bei einem nicht unterstützten Seed bricht die Vorbereitung
+  vor dem Austausch von ROM und Spielstand ab; es wird kein ungepatchter Seed
+  unter einer aktivierten Level-Cap-Option installiert.
+- Kampferfahrung wird vor der Vergabe auf den vom eigenen Ordenstand bestimmten
+  XP-Schwellenwert begrenzt. Caps: 12, 25, 32, 34, 37, 42, 48, 59, 65.
+  Überschüssige Kampf-XP werden verworfen. Die native Test-ROM startete beim
+  Anwender und der Level-Cap-Test mit vier Orden war erfolgreich.
+- **Beta-Grenzen:** Weitere Ordenwechsel, EXP-Share-/Fang-XP-Sonderfälle,
+  andere ROM-Revisionen und die Ordenerkennung über unterschiedliche
+  Installationen sind noch nicht einzeln im Emulator verifiziert.
+  Superbonbons, Pension und Freischaltung nach den Top Vier bzw. dem Champ
+  sind noch nicht begrenzt/implementiert. Der Cap bleibt nach acht Orden 65.
+  Bereits überlevelte Pokémon werden nicht zurückgestuft.
+- Bestehende Seeds werden nicht nachträglich gepatcht. Updates ersetzen
+  ausschließlich Programmdateien. Lobby-, Spielstand- und Netzwerkcode
+  sind unverändert; die normale bestätigte neue Run-Erstellung nutzt
+  weiterhin die vorhandene sichere Seed-Transaktion.
+
+---
+
 # Soul Link Manager V5.0.0 – Lobby Update
 
 ## Installation / gemeinsamer Start (Windows)

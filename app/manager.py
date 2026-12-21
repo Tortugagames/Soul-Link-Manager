@@ -840,6 +840,11 @@ class App(V5LobbyMixin,SimulatorMixin):
         self.job_status=label(self.seed_details,getattr(self,'job_text','Bereit.'),10,muted=True,wraplength=650);self.job_status.pack(fill='x',pady=(3,6))
         self.job_bar=ttk.Progressbar(self.seed_details,maximum=100,value=getattr(self,'job_pct',0));self.job_bar.pack(fill='x')
         self.gen_button=Button(b,'Neuen Seed erstellen',self.generate,accent=True);self.gen_button.pack(fill='x',pady=(12,5));self.gen_button.set_enabled(not self.busy and not self.launch_busy);self.sync_seed_spinner()
+        b=self.section('Level-Cap')
+        self.level_cap_enabled=tk.BooleanVar(value=self.cfg.get('level_cap') is True)
+        self.level_cap_check=tk.Checkbutton(b,text='Kampf-EP-Limit in neuen Seed einbauen (Beta)',variable=self.level_cap_enabled,bg=C['card'],fg=C['text'],activebackground=C['card'],activeforeground=C['text'],selectcolor=C['raised'],disabledforeground=C['muted'],font=F(),command=self.mark_draft)
+        self.level_cap_check.pack(anchor='w',pady=2)
+        label(b,'Nur lokal · Pokémon Y 1.0, kompatible ROM · bis 8. Orden bzw. Level 65. Superbonbons und Pension noch nicht begrenzt. Beide Spieler können die Option separat aktivieren.',9,muted=True,wraplength=650).pack(fill='x',pady=(4,0))
         b=self.section('Schnellstart & Superbonbons')
         available=engine.TEMPLATE.is_file()
         self.template_enabled=tk.BooleanVar(value=available and self.cfg.get('use_template',False))
@@ -878,6 +883,8 @@ class App(V5LobbyMixin,SimulatorMixin):
         active=available and self.template_enabled.get()
         if not available: self.template_enabled.set(False)
         if not active: self.candy_enabled.set(False)
+        if hasattr(self,'level_cap_check'):
+            self.level_cap_check.configure(state='disabled' if self.busy or self.launch_busy else 'normal')
         self.template_check.configure(state='normal' if available and not self.busy else 'disabled')
         self.candy_check.configure(state='normal' if active and not self.busy else 'disabled')
         self.template_reset.set_enabled(available and not self.busy)
@@ -928,6 +935,8 @@ class App(V5LobbyMixin,SimulatorMixin):
         if getattr(self,'v5_sim',None) and self.page=='randomizer':return
         if self.page=='settings' and self.settings_tab=='paths' and getattr(self,'vars',{}):
             self.cfg.update({k:v.get().strip() for k,v in self.vars.items()});self.config_confirmed=self.confirm.get()
+        if self.page=='randomizer' and hasattr(self,'level_cap_enabled'):
+            self.cfg['level_cap']=bool(self.level_cap_enabled.get())
         if self.page=='randomizer' and hasattr(self,'template_enabled'):
             self.cfg.update(auto_launch=self.auto_launch.get() if hasattr(self,'auto_launch') else self.cfg.get('auto_launch',True),use_template=self.template_enabled.get(),candy_stacks=2 if self.template_enabled.get() and self.candy_enabled.get() else 0)
     def update_fields(self):
@@ -1021,7 +1030,10 @@ class App(V5LobbyMixin,SimulatorMixin):
             self.seed_spinner.stop();self.seed_spinner.pack_forget()
     def set_job(self,pct,text):
         self.job_pct=pct; self.job_text=text; self.announce(text)
-        if self.page=='randomizer': self.job_bar.configure(value=pct); self.job_status.config(text=text);self.sync_seed_spinner()
+        if self.page=='randomizer':
+            self.job_bar.configure(value=pct); self.job_status.config(text=text);self.sync_seed_spinner()
+            if hasattr(self,'level_cap_check'):
+                self.level_cap_check.configure(state='disabled' if self.busy or self.launch_busy else 'normal')
     def generated(self,data):
         if self.net_busy:self.root.after(100,lambda:self.generated(data));return
         self.busy=False;self.seed_generating=False;self.sync_seed_spinner();self.play_button.set_enabled(not self.launch_busy); self.reader=live.Reader();self.live_signature=None;self.live_sample=None;self.game_active=False

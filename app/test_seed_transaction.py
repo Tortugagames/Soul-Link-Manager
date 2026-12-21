@@ -63,6 +63,30 @@ class SeedTransactionTests(unittest.TestCase):
         self.assertEqual(engine.program_id(tx.new_rom), engine.TITLE)
         self.assertEqual(self.transaction().prepare()["phase"], "prepared")
 
+    def test_levelcap_prepare_success_is_staged_and_rollback_safe(self):
+        self.cfg["level_cap"]=True
+        def cap(source,destination):
+            self.assert_old()
+            destination.write_bytes(source.read_bytes()+b"cap")
+        with patch("levelcap.build_experimental_copy",side_effect=cap):
+            tx=self.transaction()
+            self.assertEqual(tx.prepare()["phase"],"prepared")
+        self.assert_old()
+        self.assertTrue(tx.new_rom.read_bytes().endswith(b"cap"))
+        tx.install()
+        self.assertTrue(self.dest.read_bytes().endswith(b"cap"))
+        tx.rollback()
+        self.assert_old()
+
+    def test_unsupported_levelcap_seed_keeps_existing_run(self):
+        self.cfg["level_cap"]=True
+        with patch("levelcap.build_experimental_copy",side_effect=ValueError("incompatible fingerprint")):
+            with self.assertRaisesRegex(RuntimeError,"Level-Cap"):
+                self.transaction().prepare()
+        self.assert_old()
+        self.transaction().rollback()
+        self.assert_old()
+
     def test_failed_prepare_and_rollback_preserve_old_data(self):
         tx = self.transaction(lambda args, **kw: subprocess.CompletedProcess(args, 1))
         with self.assertRaises(RuntimeError):

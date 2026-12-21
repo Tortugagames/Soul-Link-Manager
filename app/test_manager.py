@@ -65,6 +65,37 @@ class EngineTests(unittest.TestCase):
             spawn.assert_not_called()
     def test_success(self):
         p=engine.generate(self.c,runner=self.runner,closed=lambda c:None); self.assertEqual(p,self.dest); self.assertFalse(self.target.exists()); self.assertTrue(self.other.exists()); self.assertEqual(self.cheat.read_text(),'leave me alone'); self.assertEqual(engine.program_id(p),engine.TITLE)
+    def test_levelcap_disabled_leaves_normal_seed_pipeline(self):
+        with patch('levelcap.build_experimental_copy') as cap:
+            engine.generate(self.c,runner=self.runner,closed=lambda c:None)
+            cap.assert_not_called()
+        self.assertEqual(engine.program_id(self.dest),engine.TITLE)
+    def test_levelcap_enabled_installs_only_patched_staged_seed(self):
+        self.c['level_cap']=True
+        def cap(source,destination):
+            self.assertEqual(self.dest.read_bytes(),b'old ROM')
+            self.assertEqual((self.target/'main').read_text(),'old save')
+            self.assertEqual(source.parent,destination.parent)
+            self.assertNotEqual(source,self.dest)
+            destination.write_bytes(source.read_bytes()+b'cap')
+        with patch('levelcap.build_experimental_copy',side_effect=cap) as patcher:
+            engine.generate(self.c,runner=self.runner,closed=lambda c:None)
+            patcher.assert_called_once()
+        self.assertTrue(self.dest.read_bytes().endswith(b'cap'))
+        self.assertTrue(self.other.exists())
+        self.assertEqual(self.cheat.read_text(),'leave me alone')
+    def test_levelcap_refusal_preserves_seed_save_and_lobby(self):
+        self.c['level_cap']=True
+        lobby=self.root/'lobby.json';lobby.write_bytes(b'old lobby')
+        with patch('levelcap.build_experimental_copy',side_effect=ValueError('unsupported ROM')):
+            with self.assertRaisesRegex(RuntimeError,'Alter Seed und Spielstand unverändert'):
+                engine.generate(self.c,runner=self.runner,closed=lambda c:None)
+        self.assertEqual(self.dest.read_bytes(),b'old ROM')
+        self.assertEqual((self.target/'main').read_text(),'old save')
+        self.assertEqual(lobby.read_bytes(),b'old lobby')
+        self.assertTrue(self.other.exists())
+        self.assertEqual(self.cheat.read_text(),'leave me alone')
+        self.assertFalse(any(self.output.glob('.soul-link-*')))
     def test_template_restore(self):
         template=self.root/'start_template.bin';template.write_bytes(synthetic_save());self.c.update(use_template=True,candy_stacks=2)
         with patch.object(engine,'TEMPLATE',template):engine.generate(self.c,runner=self.runner,closed=lambda c:None)

@@ -38,7 +38,7 @@ def read_config(folder=DATA_DIR):
     for p in (folder/'azahar_path.txt', folder/'internal'/'azahar_path.txt'):
         if not c.get('azahar') and p.is_file():
             c['azahar'] = p.read_text(encoding='utf-8-sig').strip()
-    return {**{k:'' for k in KEYS}, 'auto_launch':True, 'use_template':False, 'candy_stacks':2, **c}
+    return {**{k:'' for k in KEYS}, 'auto_launch':True, 'use_template':False, 'candy_stacks':2, 'level_cap':False, **c}
 
 
 def clean_path(value):
@@ -206,6 +206,19 @@ def generate(c, progress=lambda *args:None, runner=subprocess.run, closed=assert
             if result.returncode or not tmp.is_file() or tmp.stat().st_size<1048576 or program_id(tmp)!=TITLE:
                 # Avoid exposing randomizer spoiler output; only include a bounded technical diagnostic.
                 raise RuntimeError(f'Randomizer fehlgeschlagen (Exit-Code {result.returncode}) oder Ausgabe ungültig. Prüfe Java, ROM und .rnqs-Kompatibilität. Alter Spielstand unverändert.')
+            if c.get('level_cap') is True:
+                # The patcher sees only the private temporary ROM. A refusal
+                # or interruption must happen before any live seed/save swap.
+                progress(65,'Level-Cap · prüfe und patche neue ROM …')
+                from levelcap import build_experimental_copy
+                capped=Path(folder)/'LevelCap.cxi'
+                try:
+                    build_experimental_copy(tmp,capped)
+                    if not capped.is_file() or program_id(capped)!=TITLE:
+                        raise ValueError('Level-Cap-Ausgabe ungültig')
+                except Exception as exc:
+                    raise RuntimeError(f'Level-Cap konnte nicht sicher eingebaut werden: {exc}. Alter Seed und Spielstand unverändert. Für einen Seed ohne Level-Cap die Option im Randomizer deaktivieren.') from exc
+                tmp=capped
             progress(75,'ROM geprüft. Prüfe Spielstand und Emulator erneut …')
             closed(c); assert_save_safe(target); no_links(out)
             if is_link(dest) or (dest.exists() and (not dest.is_file() or os.path.samefile(dest,c['rom']))): raise ValueError('Unsichere Ausgabe-ROM.')
