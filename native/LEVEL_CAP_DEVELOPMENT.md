@@ -61,3 +61,31 @@ Sources for the probe's starting points:
 
 The first diagnostic is read-only and can be run on an existing game.
 No actual ROM patch is included in this branch yet.
+
+## First isolated native experiment (2026-12-21)
+
+The local battle trace identified the entry to the per-Pokémon XP grant path.
+The new experimental hook clamps the remaining grant to the XP required for
+the current badge cap, using the game's existing growth-curve routines.
+It clears the remaining grant at/above the cap and leaves older total XP
+untouched. Its main-code trampoline uses a module-relative return address so
+CRO relocation does not change it. The hook is built from original ARM
+instructions; no game code or ROM is included in this repository.
+
+The native experiment accepts only the exact main-code and CRO SHA256 values
+observed in the supplied test-seed diagnostics. It inserts the stub in the
+verified main text page padding, reconstructs ExeFS with uncompressed code,
+moves RomFS as a whole, patches the original CRO entry, and recalculates
+affected hashes. It refuses to overwrite an existing destination, and on
+failure removes only the incomplete new output. It does not read or modify
+save or lobby paths. Neither manager nor Cloudflare is involved.
+
+The byte at the candidate badge address matched four badges in the supplied
+trace, but must be verified across fresh launches, different seeds and
+progression before production. This experiment covers combat XP only and uses
+cap 65 at eight badges. Elite Four/Champion unlocks, candies and daycare
+are still pending. ROM loading and in-game behavior have not been tested on
+Azahar. The independent small A32 interpreter and synthetic NCCH tests do
+not replace real-game verification. Use only a separate copy of the user's
+seed and a separate emulator profile with a copied save; do not use save
+states from the unmodified ROM. Stable main and all lobby code remain unchanged.
